@@ -97,7 +97,7 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "precompile_shaders") s.precompileShaders = parseBool(value);
     else if (key == "full_cpu_speed") s.fullCpuSpeed = parseBool(value);
     else if (key == "hud_edges") s.hudEdges = parseBool(value);
-    else if (key == "no_letterbox") s.noLetterbox = parseBool(value);
+    else if (key == "no_letterbox") s.noLetterbox = value == "2" || value == "fill" ? 2 : parseBool(value) ? 1 : 0;
     else if (key == "crawl_shade") s.crawlShade = parseBool(value);
     else if (key == "controller_port") s.controllerPort = std::clamp(n, 1, 4);  // (R2_SET; never written)
     else if (key == "start_disc") s.startDisc = n == 2 ? 2 : 1;
@@ -364,6 +364,7 @@ bool save() {
     fprintf(f, "full_cpu_speed=%d\n", s.fullCpuSpeed);
     fprintf(f, "hud_edges=%d\n", s.hudEdges);
     fprintf(f, "# cutscenes and event cameras without the black bars above and below (1)\n");
+    fprintf(f, "# cutscenes' black bars: 0 kept, 1 left out (the whole picture), 2 fill the widescreen (zoomed, the sides opened up)\n");
     fprintf(f, "no_letterbox=%d\n", s.noLetterbox);
     fprintf(f, "# the dark ring of the crawl view (first person in a duct or under a wall); 0: left out\n");
     fprintf(f, "crawl_shade=%d\n", s.crawlShade);

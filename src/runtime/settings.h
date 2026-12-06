@@ -145,7 +145,10 @@ struct Settings {
     bool backgroundAudio = true;  // keep playing while the window is in the background
     Speakers speakers = Speakers::Auto;
     // game
-    bool noLetterbox = false;    // the black bars of cutscenes and event cameras left out (the whole 4:3 picture)
+    // The black bars of cutscenes and event cameras (setting no_letterbox): 0 kept, 1 left out (the whole
+    // picture behind them shows), 2 fill - in widescreen the band between them zoomed to the screen's
+    // height, the sides opening up (issue #43: what the bars hid stays hidden); at 4:3 the bars stay
+    int noLetterbox = 0;
     // The crawl view's dark ring (first person in a duct or a gap under a wall; hle_ShadeRingDraw):
     // shown as the game draws it (a soft gradient toward the screen's edges), or left out
     bool crawlShade = true;

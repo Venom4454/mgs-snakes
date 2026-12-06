@@ -1,0 +1,153 @@
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -307,6 +307,13 @@ void AuroraSetHudAimView(bool aiming);
+  * one from the bottom edge, over a picture drawn to the whole frame (a game's cinematic bars).
+  */
+ void AuroraSetNoLetterbox(bool on);
++/**
++ * Letterbox bars (letterbox_bars: The Twin Snakes' cutscenes and event cameras): 0 drawn, 1 left out (the
++ * whole picture behind them shows), 2 fill - on a widened target the 3D of a letterboxed frame is zoomed
++ * so the band between the bars fills the screen, the sides opening up, and the bars are left out (the
++ * band's framing kept: nothing the bars hid shows). (AuroraSetNoLetterbox(on): 1 or 0.)
++ */
++void AuroraSetLetterboxMode(int mode);
+ 
+ /**
+  * Ubershaders: 0 off (a draw whose pipeline is still compiling is skipped), 1 hybrid (a generic
+--- a/lib/dolphin/gx/GXAurora.cpp
++++ b/lib/dolphin/gx/GXAurora.cpp
+@@ -109,6 +109,11 @@ void AuroraSetHudAimView(bool aiming) {
+   g_gxState.hudAimView = aiming;
+ }
+ 
++void AuroraSetLetterboxMode(int mode) {
++  aurora::gx::fifo::drain();
++  g_gxState.letterboxMode = mode;
++}
++
+ void AuroraSetNoLetterbox(bool on) {
+   aurora::gx::fifo::drain();
+   g_gxState.noLetterbox = on;
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1064,7 +1064,10 @@ bool ortho_extent(GXVtxFmt fmt, const u8* verts, u32 first, u32 count, u32 vtxSi
+ // and one from the bottom edge, neither reaching the middle (The Twin Snakes' cutscenes and event
+ // cameras: lines 0-32 and 352-448 of its 512x448 frame, sliding in and out; the picture is drawn
+ // to the whole frame behind them).
+-bool letterbox_bars(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim) noexcept {
++// bandTop / bandBottom: the picture's band between them (NDC of the frame: the top bar's lower edge and
++// the bottom bar's upper edge).
++bool letterbox_bars(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim, float* bandTop = nullptr,
++                    float* bandBottom = nullptr) noexcept {
+   if (g_gxState.projType != GX_ORTHOGRAPHIC || prim != GX_QUADS || vtxCount != 8) {
+     return false;
+   }
+@@ -1075,7 +1078,34 @@ bool letterbox_bars(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GX
+   const auto across = [](const float* e) { return e[0] <= -0.95f && e[1] >= 0.95f; };
+   const auto top = [](const float* e) { return e[3] >= 0.98f && e[2] >= 0.3f; };
+   const auto bottom = [](const float* e) { return e[2] <= -0.98f && e[3] <= -0.3f; };
+-  return across(a) && across(b) && ((top(a) && bottom(b)) || (top(b) && bottom(a)));
++  if (!across(a) || !across(b)) {
++    return false;
++  }
++  const float* t = top(a) && bottom(b) ? a : top(b) && bottom(a) ? b : nullptr;
++  if (!t) {
++    return false;
++  }
++  const float* bt = t == a ? b : a;
++  if (bandTop) {
++    *bandTop = t[2];
++  }
++  if (bandBottom) {
++    *bandBottom = bt[3];
++  }
++  return true;
++}
++
++// Letterbox fill (AuroraSetLetterboxMode 2): the band the bars left last (by display copies: the 3D
++// of a frame is drawn before its bars), and the display copy whose 3D was zoomed (its bars are left
++// out; a frame that was not zoomed - the first of a letterboxed shot - keeps them, so nothing the bars
++// hid shows for a frame)
++u32 sBarsCopy = 0, sZoomCopy = UINT32_MAX;
++bool sBarsSeen = false;
++float sBandTop = 1.f, sBandBottom = -1.f;
++
++bool fill_zoom_active() noexcept {
++  return g_gxState.letterboxMode == 2 && sBarsSeen && g_gxState.dispCopyCount - sBarsCopy <= 2 &&
++         sBandTop - sBandBottom > 0.2f && sBandTop - sBandBottom < 1.99f;
+ }
+ 
+ // R2_2D_LOG=<seconds>: every orthographic draw of one frame after that many seconds (counted from
+@@ -1449,7 +1479,23 @@ ProjScale widescreen_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxS
+   }
+   if (g_gxState.projType != GX_ORTHOGRAPHIC) {
+     note_perspective_draw();
+-    const ProjScale ps = perspective_scale(k, v);
++    ProjScale ps = perspective_scale(k, v);
++    // letterbox fill: the band between the bars to the whole height (z times taller and as many times
++    // wider: nothing stretched, the widened sides opening up), its middle to the screen's
++    if (k > 1.f && fill_zoom_active()) {
++      const float z = 2.f / (sBandTop - sBandBottom), c = (sBandTop + sBandBottom) * 0.5f;
++      ps.x *= z;
++      ps.xAdd *= z;
++      ps.y *= z;
++      ps.yAdd = (ps.yAdd - c) * z;
++      if (sZoomCopy != g_gxState.dispCopyCount) {
++        sZoomCopy = g_gxState.dispCopyCount;
++        static u32 logs = 0;
++        if (logs++ < 3) {
++          Log.info("letterbox fill: the band {:.3f}..{:.3f} zoomed {:.3f} times", sBandBottom, sBandTop, z);
++        }
++      }
++    }
+     if (std::abs(g_gxState.proj.m0[2]) < 0.01f && std::abs(g_gxState.proj.m1[2]) < 0.01f) {
+       sScenePersp = ps;
+     }
+@@ -2013,14 +2059,30 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+ 
+   const u8* verts = reader.data() + reader.offset();
+   log_2d_draw(fmt, verts, vtxCount, vtxSize, static_cast<u8>(prim));
+-  if (g_gxState.noLetterbox && letterbox_bars(fmt, verts, vtxCount, vtxSize, prim)) {
+-    static bool told = false;
+-    if (!told) {
+-      told = true;
+-      Log.info("letterbox bars left out");
++  const int lbMode = g_gxState.letterboxMode ? g_gxState.letterboxMode : g_gxState.noLetterbox ? 1 : 0;
++  float bandTop = 1.f, bandBottom = -1.f;
++  if (lbMode != 0 && letterbox_bars(fmt, verts, vtxCount, vtxSize, prim, &bandTop, &bandBottom)) {
++    bool drop = lbMode == 1;
++    if (lbMode == 2) {
++      sBarsSeen = true;
++      sBarsCopy = g_gxState.dispCopyCount;
++      sBandTop = bandTop;
++      sBandBottom = bandBottom;
++      drop = sZoomCopy == g_gxState.dispCopyCount;  // (this frame's 3D was zoomed)
++    }
++    if (drop) {
++      static bool told = false;
++      if (!told) {
++        told = true;
++        if (lbMode == 2) {
++          Log.info("letterbox bars left out (fill)");
++        } else {
++          Log.info("letterbox bars left out");
++        }
++      }
++      reader.take(totalVtxBytes);
++      return;
+     }
+-    reader.take(totalVtxBytes);
+-    return;
+   }
+   // A draw with nothing changed since the previous one (glyphs of a text, pieces of an element)
+   // keeps its widescreen scales: no per-draw work, and an element moves as one.
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -401,6 +401,7 @@ struct GXState {
+   bool hudAimView = false;
+   // Letterbox bars left out (AuroraSetNoLetterbox).
+   bool noLetterbox = false;
++  int letterboxMode = 0;  // AuroraSetLetterboxMode (noLetterbox: mode 1)
+   u32 dispCopyCount = 0;           // display copies so far: frame boundaries for the HUD's bookkeeping
+   bool frameScene = true;          // the last frame copied for display drew the 3D scene (HDR: its highlights expand)
+   bool scissorChanged = false;     // the game set a scissor since the last draw's widescreen scales

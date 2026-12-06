@@ -1449,11 +1449,21 @@ void pageGame(settings::Settings& s) {
                   "The game starts on the title screen: the logos and the intro movie are skipped. The memory card "
                   "check still asks if your card needs it. (Start skips cutscenes in the game itself.)"))
         s_changed = true;
-    if (toggleRow("Remove letterbox", s.noLetterbox,
-                  "Cutscenes and the game's event cameras fill the screen: the black bars above and below are left "
-                  "out and the whole picture shows (the game draws it all behind them). Subtitles then sit over the "
-                  "picture."))
-        s_changed = true;
+    {
+        const bool sel = rowBegin("Letterbox",
+                                  "The black bars of cutscenes and the game's event cameras. Remove: they are left out and "
+                                  "the whole picture shows - the game draws it all behind them, also what they were "
+                                  "meant to hide (the edges of a set). Fill: in widescreen the picture between them is "
+                                  "zoomed to the screen's height and opens up at the sides, framed as the game framed "
+                                  "it (at 4:3 the bars stay). Subtitles then sit over the picture.");
+        static const char* const kNames[] = {"KEEP", "REMOVE", "FILL THE SCREEN"};
+        const int cur = std::clamp(s.noLetterbox, 0, 2);
+        const int next = choiceStep(cur, 3, selector("letterbox", kNames[cur], cur > 0, cur < 2, sel), sel);
+        if (next != cur) {
+            s.noLetterbox = next;
+            s_changed = true;
+        }
+    }
 }
 
 // --- HDR (Aurora patch 0060) -----------------------------------------------------------------------
@@ -4086,10 +4096,10 @@ void hudFrameEnd(bool world) {
     static bool lastAim = false;
     const bool aim = on && firstPersonAim() && !gamePaused();
     if (aim != lastAim) AuroraSetHudAimView(lastAim = aim);
-    // Remove letterbox (the setting): the bars of cutscenes and event cameras left out
+    // Letterbox (the setting): the bars of cutscenes and event cameras kept, left out or filled (Aurora)
     static int lastBars = -1;
-    const int bars = settings::get().noLetterbox ? 1 : 0;
-    if (bars != lastBars) AuroraSetNoLetterbox((lastBars = bars) != 0);
+    const int bars = std::clamp(settings::get().noLetterbox, 0, 2);
+    if (bars != lastBars) AuroraSetLetterboxMode(lastBars = bars);
 }
 
 // Perspective aspects the game's cameras were widened to (hle_CameraSetup): Aurora shows those

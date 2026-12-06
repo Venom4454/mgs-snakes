@@ -44,7 +44,8 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   with the game's view widened (not stretched; 16:10 shows what 16:9 does across and more above
   and below, as native widescreen games do) and the HUD moved to the screen edges: life and
   O2 bars, radar, item and weapon windows, the pause screen's map. The PSG1 scope and the
-  Stinger's sight keep their shape. An option removes the cutscene letterbox.
+  Stinger's sight keep their shape. The cutscene letterbox can be kept, removed, or filled: in
+  widescreen the picture between the bars zoomed to the screen's height, opening up at the sides.
 - **CRT gamma.** The picture's gamma and colors moved toward how the game looked on a CRT TV (the
   filter MGSHDFix uses for the Master Collection), at full strength by default: DISPLAY > "CRT
   gamma correction" sets it from 0% (off) to 200%.
