@@ -27,6 +27,7 @@
 #include <SDL3/SDL_touch.h>
 #include <SDL3/SDL_video.h>
 #include <aurora/aurora.h>
+#include <aurora/gfx.h>
 #include <aurora/input.hpp>
 #include <aurora/pad.hpp>
 #include <dolphin/gx/GXAurora.h>
@@ -1612,6 +1613,12 @@ void pageDisplay(settings::Settings& s) {
     if (fpsRow("Frame rate", s.fps, "Above 60 the game runs more frames per second at its normal speed."))
         s_changed = s_display = true;
     if (toggleRow("Show frame rate", s.showFps, "Frames per second in the top-left corner.")) s_changed = true;
+    if (toggleRow("V-Sync", s.vsync,
+                  "On: each frame waits for the display's refresh. Off: each frame is shown as soon as it is ready, "
+                  "without tearing where the system allows it. The game keeps its own speed either way. If the frame "
+                  "rate drops in fullscreen, try the other setting (and the graphics driver's own V-Sync on \"Use "
+                  "the 3D application setting\")."))
+        s_changed = s_display = true;
     if (toggleRow("Prepare shaders at start", s.precompileShaders,
                   s_launcher ? "Before the game starts, compiles every shader it has used on this device (PREPARING "
                                "SHADERS). Off: the game starts at once and objects may pop in while their shaders compile."
@@ -3146,8 +3153,9 @@ void pageControls() {
     }
     heading("TRIGGERS");  // (LT items, RT weapons: the pull and the click; never the bumpers)
     if (toggleRow("Quick change on taps", settings::get().triggerQuick,
-                  "On: a short pull of LT / RT takes the item / weapon off or puts it back on, and a held pull opens "
-                  "the window, as in the Master Collection - also with digital triggers and the keyboard. Off: as on "
+                  "On: a tap of LT / RT (under a fifth of a second) takes the item / weapon off or puts it back on, and "
+                  "holding it longer opens the window, as in the Master Collection - also with digital triggers and "
+                  "the keyboard. Off: as on "
                   "the GameCube, where only a light pull quick-changes and a full pull clicks, opening the window at "
                   "once."))
         s_changed = true;
@@ -4055,6 +4063,13 @@ void applyLetterboxFill() {
 
 void applyDisplaySettings() {
     const settings::Settings& s = settings::get();
+    static int vsyncApplied = -1;  // (Aurora started with the setting: gx_bridge.cpp)
+    if (vsyncApplied < 0) vsyncApplied = s.vsync;
+    if (int(s.vsync) != vsyncApplied) {
+        vsyncApplied = s.vsync;
+        aurora_enable_vsync(s.vsync);
+        logf("display", "V-Sync %s", s.vsync ? "on" : "off");
+    }
     VISetFrameBufferScale(settings::resolutionScale(s.resolution));
     applyDisplayAspect();
     AuroraSetUberShaders(uberShaderMode());

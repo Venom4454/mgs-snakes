@@ -12,6 +12,7 @@
 namespace rt::update {
 
 const char* version();  // this build's ("1.2"; the repository's VERSION file)
+bool releaseBuild();     // a release download (-DR2_RELEASE=ON), not a build from source
 
 // At start (after the settings): what an update just installed left behind is removed, and the
 // check starts on a worker thread when the setting allows it.

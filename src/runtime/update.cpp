@@ -611,6 +611,14 @@ const char* version() {
     return v.c_str();
 }
 
+bool releaseBuild() {
+#ifdef R2_RELEASE_BUILD
+    return true;
+#else
+    return false;
+#endif
+}
+
 void init() {
     // what the update that started this version left behind
 #ifdef _WIN32

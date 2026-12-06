@@ -1,0 +1,121 @@
+--- a/include/aurora/gfx.h
++++ b/include/aurora/gfx.h
+@@ -35,6 +35,13 @@ float aurora_get_fps();
+ 
+ void aurora_enable_vsync(bool enabled);
+ 
++// The primary target's presents since startup and the time its render worker spent in them:
++// waiting for a surface texture (acquireNs) and in Present (presentNs). With V-Sync, or a driver
++// that forces it, the waits for the display show up here.
++void aurora_get_present_timing(uint64_t* presents, uint64_t* acquireNs, uint64_t* presentNs);
++// The present mode the primary target is configured with (WGPUPresentMode; 0 before the first)
++uint32_t aurora_get_present_mode();
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/lib/gfx/present_target.cpp
++++ b/lib/gfx/present_target.cpp
+@@ -7,11 +7,13 @@
+ #include "../internal.hpp"
+ #include "../window.hpp"
+ 
++#include <aurora/gfx.h>
+ #include <aurora/webgpu.hpp>
+ #include <tracy/Tracy.hpp>
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
++#include <chrono>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -55,6 +57,29 @@ namespace {
+ 
+ constexpr Module Log{"aurora::gfx::present"};
+ std::mutex g_bindMutex;
++// aurora_get_present_timing / aurora_get_present_mode (the primary target's)
++std::atomic<uint64_t> g_presents{0}, g_acquireNs{0}, g_presentNs{0};
++std::atomic<uint32_t> g_presentMode{0};
++
++const char* present_mode_name(wgpu::PresentMode mode) {
++  switch (mode) {
++  case wgpu::PresentMode::Fifo:
++    return "Fifo (V-Sync)";
++  case wgpu::PresentMode::FifoRelaxed:
++    return "FifoRelaxed (V-Sync, tears when late)";
++  case wgpu::PresentMode::Immediate:
++    return "Immediate (no V-Sync, tears)";
++  case wgpu::PresentMode::Mailbox:
++    return "Mailbox (no V-Sync, no tearing)";
++  default:
++    return "undefined";
++  }
++}
++
++uint64_t elapsed_ns(std::chrono::steady_clock::time_point since) {
++  return static_cast<uint64_t>(
++      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - since).count());
++}
+ std::mutex g_targetsMutex;
+ std::unordered_map<PresentTargetId, std::shared_ptr<present::TargetState>> g_targets;
+ PresentTargetId g_nextId = 1;
+@@ -679,6 +704,15 @@ void submit(const Request& request) {
+   AURORA_ASSERT(render_worker::is_worker_thread(), "Surface configuration must run on the render worker");
+   if (target.dirty || target.appliedRevision != snapshot.revision || target.applied.format != snapshot.format ||
+       target.applied.presentMode != snapshot.presentMode) {
++    const bool modeChanged =
++        target.applied.presentMode != snapshot.presentMode || target.applied.format != snapshot.format;
++    if (modeChanged) {
++      Log.info("{}: presenting with {}, surface format {}, {}x{}", target.label, present_mode_name(snapshot.presentMode),
++               static_cast<uint32_t>(snapshot.format), width, height);
++    }
++    if (request.primary) {
++      g_presentMode.store(static_cast<uint32_t>(snapshot.presentMode), std::memory_order_relaxed);
++    }
+     target.applied = {
+         .device = webgpu::g_device,
+         .format = snapshot.format,
+@@ -696,7 +730,11 @@ void submit(const Request& request) {
+   wgpu::SurfaceTexture surfaceTexture;
+   {
+     ZoneScopedN("Acquire texture");
++    const auto t0 = std::chrono::steady_clock::now();
+     target.surface.GetCurrentTexture(&surfaceTexture);
++    if (request.primary) {
++      g_acquireNs.fetch_add(elapsed_ns(t0), std::memory_order_relaxed);
++    }
+   }
+ 
+   switch (surfaceTexture.status) {
+@@ -799,7 +837,12 @@ void submit(const Request& request) {
+   wgpu::ConvertibleStatus status = wgpu::Status::Error;
+   {
+     ZoneScopedN("Present");
++    const auto t0 = std::chrono::steady_clock::now();
+     status = target.surface.Present();
++    if (request.primary) {
++      g_presentNs.fetch_add(elapsed_ns(t0), std::memory_order_relaxed);
++      g_presents.fetch_add(1, std::memory_order_relaxed);
++    }
+   }
+   if (status) {
+     target.status = PresentTargetStatus::Ready;
+@@ -972,3 +1015,17 @@ bool ensure_sdl_target() {
+ 
+ } // namespace present
+ } // namespace aurora::gfx
++
++void aurora_get_present_timing(uint64_t* presents, uint64_t* acquireNs, uint64_t* presentNs) {
++  if (presents) {
++    *presents = aurora::gfx::g_presents.load(std::memory_order_relaxed);
++  }
++  if (acquireNs) {
++    *acquireNs = aurora::gfx::g_acquireNs.load(std::memory_order_relaxed);
++  }
++  if (presentNs) {
++    *presentNs = aurora::gfx::g_presentNs.load(std::memory_order_relaxed);
++  }
++}
++
++uint32_t aurora_get_present_mode() { return aurora::gfx::g_presentMode.load(std::memory_order_relaxed); }

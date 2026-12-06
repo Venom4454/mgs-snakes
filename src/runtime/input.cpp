@@ -1432,15 +1432,28 @@ void poll() {
     // the pull alone (LT 200) took the stealth item off and on again with no window; the click alone and
     // pull + click (a digital trigger) only flashed the window. Leaning in first person (L / R) works the
     // same with the pull alone. Not in the codec or on the pause screen (theirs, unchanged).
+    // Held past a tap (kTapPolls), the click goes through again: the pull alone opens the window only
+    // after the game's own ~0.5 s, and a digital trigger (a Switch Pro Controller's ZL / ZR, the
+    // keyboard's keys) is always the full pull, so every hold waited that long (issue #49); with the
+    // click the window opens at once, as before 1.1.0. A pull short of the click counts the same.
+    static int heldPolls[2] = {};
     if (settings::get().triggerQuick && st[0].err == PAD_ERR_NONE && gameInPlay() && !codecOpen() && !gamePaused()) {
-        if (st[0].button & PAD_TRIGGER_L) {
-            st[0].button &= u16(~PAD_TRIGGER_L);
-            st[0].triggerLeft = std::max<u8>(st[0].triggerLeft, 200);  // (a click with no pull: a bound button)
+        constexpr int kTapPolls = 12;  // (0.2 s)
+        constexpr u8 kPulled = 30;     // (PADClamp's trigger threshold: the game sees less as 0)
+        const u16 bits[2] = {PAD_TRIGGER_L, PAD_TRIGGER_R};
+        u8* analog[2] = {&st[0].triggerLeft, &st[0].triggerRight};
+        for (int i = 0; i < 2; i++) {
+            const bool click = st[0].button & bits[i];
+            heldPolls[i] = click || *analog[i] >= kPulled ? heldPolls[i] + 1 : 0;
+            if (heldPolls[i] > kTapPolls) {
+                st[0].button |= bits[i];
+            } else if (click) {
+                st[0].button &= u16(~bits[i]);
+                *analog[i] = std::max<u8>(*analog[i], 200);  // (a click with no pull: a bound button)
+            }
         }
-        if (st[0].button & PAD_TRIGGER_R) {
-            st[0].button &= u16(~PAD_TRIGGER_R);
-            st[0].triggerRight = std::max<u8>(st[0].triggerRight, 200);
-        }
+    } else {
+        heldPolls[0] = heldPolls[1] = 0;
     }
     if (s_holdStart) {
         if (st[0].err != PAD_ERR_NONE) {

@@ -6,16 +6,17 @@
   "inputs": [
     {
       "id": "disc1",
-      "label": "Disc 1",
+      "label": "Disc 1 (.rvz, .iso, .gcz, .wia or .nkit.iso)",
+      "help": "Your disc image as it is: the game reads RVZ, ISO, GCZ, WIA and NKit images itself, so nothing needs converting.",
       "role": "disc",
       "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia", "gcz"] }],
       "check": { "ids": ["GGSEA4", "GGSPA4", "GGSJA4"] }
     },
     {
       "id": "disc2",
-      "label": "Disc 2",
+      "label": "Disc 2 (.rvz, .iso, .gcz, .wia or .nkit.iso)",
+      "help": "Your disc image as it is: the game reads RVZ, ISO, GCZ, WIA and NKit images itself, so nothing needs converting.",
       "role": "disc",
-
       "formats": [{ "type": "file", "extensions": ["rvz", "iso", "gcm", "wia", "gcz"] }],
       "check": { "ids": ["GGSEA4", "GGSPA4", "GGSJA4"] }
     }
@@ -23,7 +24,7 @@
   "prepare": {
     "program": ["mgs_snakes.exe", "Twin Snakes Recomp.app", "TwinSnakesRecomp.AppImage"],
     "args": ["--prepare", "--disc1={input:disc1}", "--disc2={input:disc2}"],
-    "label": "Checking your Twin Snakes discs (USA, revision 0)"
+    "label": "Checking your Twin Snakes discs"
   },
   "start": {
     "program": ["mgs_snakes.exe", "Twin Snakes Recomp.app", "TwinSnakesRecomp.AppImage"],
@@ -268,6 +269,15 @@
       "defaults": { "show_fps": "0" }
     },
     {
+      "id": "vsync", "label": "V-Sync", "group": "Display",
+      "help": "On: each frame waits for the display's refresh. Off: shown as soon as it is ready, without tearing where the system allows it. If the frame rate drops in fullscreen, try the other setting.",
+      "choices": [
+        { "label": "Off", "set": { "vsync": "0" } },
+        { "label": "On", "set": { "vsync": "1" } }
+      ],
+      "defaults": { "vsync": "0" }
+    },
+    {
       "id": "precompile_shaders", "label": "Prepare shaders at start", "group": "Display",
       "help": "Before the game starts, compiles every shader it has used on this computer. Off: it starts at once and objects may pop in while their shaders compile.",
       "choices": [
@@ -376,7 +386,7 @@
     },
     {
       "id": "trigger_quick", "label": "Quick change on taps", "group": "Controls",
-      "help": "On: a short pull of LT / RT takes the item / weapon off or puts it back on, a held pull opens the window. Off: as on the GameCube (a full pull clicks and opens the window at once).",
+      "help": "On: a tap of LT / RT (under a fifth of a second) takes the item / weapon off or puts it back on, holding it longer opens the window. Off: as on the GameCube (a full pull clicks and opens the window at once).",
       "choices": [
         { "label": "On", "set": { "trigger_quick": "1" } },
         { "label": "Off", "set": { "trigger_quick": "0" } }

@@ -53,6 +53,10 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   or an HDR TV, with HDR on in Steam's display settings) and Linux desktops that offer HDR to games.
   Highlights and paper white are set in nits (the defaults come from the display, with a reset
   button); the menus, the title and the codec stay at paper white. macOS stays SDR for now.
+- **V-Sync.** DISPLAY > "V-Sync" (off by default): on, each frame waits for the display's refresh;
+  off, frames go out as soon as they are ready, without tearing where the system allows it. The
+  game keeps its own speed either way. If the frame rate drops in fullscreen, try the other
+  setting, and set the graphics driver's own V-Sync to "Use the 3D application setting".
 - **Controls.** The MGS2 Master Collection layout by default (the GameCube layout is an option),
   the Master Collection's keyboard and mouse layouts (A and B; every key and mouse button can be
   changed on the CONTROLS page with the keyboard shown, and "Aim with the right mouse button" plays

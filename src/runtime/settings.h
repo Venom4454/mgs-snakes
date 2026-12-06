@@ -109,6 +109,10 @@ struct Settings {
     int crtGamma = 100;
     int fps = 60;  // 60, 90, 120 or 144: the emulated retrace rate
     bool showFps = false;
+    // V-Sync: each frame waits for the display's refresh (Aurora's Fifo present mode). Off (the
+    // default): frames go out as soon as they are ready (Mailbox: no tearing where the system has
+    // it, else Immediate); the game paces itself on the emulated retrace either way
+    bool vsync = false;
     // Multisample anti-aliasing: 1 (off) or 4 samples (WebGPU allows no other count); Aurora sets
     // it up when it starts, so a change applies from the next start
     int msaa = 1;

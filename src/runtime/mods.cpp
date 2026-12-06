@@ -142,6 +142,88 @@ std::string s_dataArg;   // --data=<folder> (setDataDir)
 std::string s_dataNote;  // the data folder given and by what, for the session log (userDirNote)
 bool s_dataGiven = false;  // userDir() is that folder
 
+// The user folder a start without a given data folder uses, if it is there (nothing is made): the
+// portable user folder next to the program or %APPDATA%\Twin Snakes Recomp on Windows, the app's
+// folder under Application Support on macOS, ~/.local/share/Twin Snakes Recomp on Linux (SDL's
+// pref path, worked out here: SDL_GetPrefPath makes the folder).
+fs::path usualUserDir() {
+    std::error_code ec;
+#if defined(_WIN32)
+    if (const char* base = SDL_GetBasePath(); base && *base)
+        if (const fs::path u = u8(base) / "user"; fs::is_directory(u, ec)) return u;
+    if (const wchar_t* a = _wgetenv(L"APPDATA"); a && *a)
+        if (const fs::path u = fs::path(a) / "Twin Snakes Recomp"; fs::is_directory(u, ec)) return u;
+    return {};
+#elif defined(__ANDROID__)
+    return {};
+#elif defined(__APPLE__)
+    const char* home = getenv("HOME");
+    if (!home || !*home) return {};
+    const fs::path u = u8(home) / "Library" / "Application Support" / "Twin Snakes Recomp";
+    return fs::is_directory(u, ec) ? u : fs::path();
+#else
+    fs::path share;
+    if (const char* x = getenv("XDG_DATA_HOME"); x && *x) share = u8(x);
+    else if (const char* home = getenv("HOME"); home && *home) share = u8(home) / ".local" / "share";
+    if (share.empty()) return {};
+    const fs::path u = share / "Twin Snakes Recomp";
+    return fs::is_directory(u, ec) ? u : fs::path();
+#endif
+}
+
+// A data folder given from outside takes over the usual user folder's things (issue #50: a copy run
+// by RecompLauncher before 1.1.0 kept them there). Given for the first time (no settings, no memory
+// cards in it yet): settings.ini (with the texture packs left where they are, as the textures
+// folder), input.json and codes.ini; and any time, each memory card it does not have yet (1.1.0's
+// setup step already wrote settings there, without the cards). Copies: the old ones stay, nothing
+// is overwritten. Save states (they load only in the build that made them), mods, logs and caches
+// are not copied. Returns what it did.
+std::string carryOver(const fs::path& given) {
+    std::error_code ec;
+    const fs::path old = usualUserDir();
+    if (old.empty() || fs::equivalent(old, given, ec)) return {};
+    const bool fresh = !fs::exists(given / "settings.ini", ec) && !fs::exists(given / "saves", ec);
+    std::string copied;
+    auto note = [&](const std::string& what) { copied += copied.empty() ? what : ", " + what; };
+    if (fresh && fs::exists(old / "settings.ini", ec)) {
+        std::string text;
+        if (FILE* f = fopen(str(old / "settings.ini").c_str(), "rb")) {  // (UTF-8 paths: the process code page)
+            char buf[4096];
+            for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+            fclose(f);
+        }
+        bool packs = false;
+        for (const char* id : {"GGSEA4", "GGSPA4", "GGSJA4", "GGS"}) packs |= fs::is_directory(old / "textures" / id, ec);
+        if (packs) {
+            const std::string key = "\ntextures_folder=";
+            const size_t at = text.rfind(key), v = at + key.size();
+            if (at == std::string::npos || v >= text.size() || text[v] == '\r' || text[v] == '\n') {
+                text += "\ntextures_folder=" + str(old / "textures") + "\n";  // (a later line wins)
+                note("texture packs (left in place)");
+            }
+        }
+        if (FILE* f = fopen(str(given / "settings.ini").c_str(), "wb")) {
+            fwrite(text.data(), 1, text.size(), f);
+            fclose(f);
+            note("settings");
+        }
+    }
+    if (fresh && fs::copy_file(old / "input.json", given / "input.json", ec)) note("controls");
+    if (fresh && fs::copy_file(old / "codes.ini", given / "codes.ini", ec)) note("codes");
+    int cards = 0;
+    for (const auto& e : fs::directory_iterator(old / "saves", ec)) {
+        const std::string name = str(e.path().filename());
+        if (!e.is_regular_file(ec) || name.size() < 5 || name.compare(name.size() - 4, 4, ".raw") != 0) continue;
+        if (fs::exists(given / "saves" / e.path().filename(), ec)) continue;
+        fs::create_directories(given / "saves", ec);
+        cards += fs::copy_file(e.path(), given / "saves" / e.path().filename(), ec) ? 1 : 0;
+    }
+    if (cards) note(cards == 1 ? std::string("a memory card") : std::to_string(cards) + " memory cards");
+    if (fresh && fs::is_directory(old / "mods", ec) && !fs::is_empty(old / "mods", ec))
+        note("not the mods (move them from " + str(old / "mods") + ")");
+    return copied.empty() ? std::string() : "; copied from " + str(old) + ": " + copied;
+}
+
 // The data folder given from outside (--data, else RecompLauncher's RECOMPLAUNCHER_DATA), made if
 // missing; "" if none (or it cannot be made: then the usual folder, said in the log)
 std::string givenDataDir() {
@@ -164,7 +246,7 @@ std::string givenDataDir() {
 #else
     if (d.back() != '/') d += '/';
 #endif
-    s_dataNote = "user folder: " + d + " (" + from + ")";
+    s_dataNote = "user folder: " + d + " (" + from + ")" + carryOver(u8(d));
     s_dataGiven = true;
     return d;
 }
