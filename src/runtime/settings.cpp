@@ -93,11 +93,12 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "fps") { for (int f : kFpsChoices) if (f == n) s.fps = n; }
     else if (key == "show_fps") s.showFps = parseBool(value);
     else if (key == "vsync") s.vsync = parseBool(value);
+    else if (key == "pause_in_menu") s.pauseInMenu = parseBool(value);
     else if (key == "ubershaders") s.ubershaders = parseBool(value);
     else if (key == "precompile_shaders") s.precompileShaders = parseBool(value);
     else if (key == "full_cpu_speed") s.fullCpuSpeed = parseBool(value);
     else if (key == "hud_edges") s.hudEdges = parseBool(value);
-    else if (key == "no_letterbox") s.noLetterbox = parseBool(value);
+    else if (key == "no_letterbox") s.noLetterbox = value == "2" || value == "fill" ? 2 : parseBool(value) ? 1 : 0;
     else if (key == "crawl_shade") s.crawlShade = parseBool(value);
     else if (key == "controller_port") s.controllerPort = std::clamp(n, 1, 4);  // (R2_SET; never written)
     else if (key == "start_disc") s.startDisc = n == 2 ? 2 : 1;
@@ -197,6 +198,7 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "touch_controls") s.touchControls = parseBool(value);
     else if (key == "touch_size") s.touchSize = std::clamp(n, 60, 160);
     else if (key == "touch_opacity") s.touchOpacity = std::clamp(n, 20, 100);
+    else if (key == "touch_halves") s.touchHalves = parseBool(value);
     else if (key == "touch_layout") s.touchLayout = value;
     else if (key == "invert_y") s.invertY = parseBool(value);
     else if (key == "diagonal_run") s.diagonalRun = parseBool(value);
@@ -300,11 +302,11 @@ std::string summary() {
     char b[4096];
     snprintf(b, sizeof b,
              "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d hdr=%d hdr_peak=%d hdr_paper=%d "
-             "show_fps=%d vsync=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d language=%s controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
+             "show_fps=%d vsync=%d pause_in_menu=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d language=%s controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
              "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d mouse_raw=%d aim_mouse=%d kbm_own=%d pad_own=%d trigger_quick=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_account=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.fullCpuSpeed, s.hudEdges,
-             s.tileMenus, s.gameDither, s.crtGamma, s.hdr, s.hdrPeak, s.hdrPaper, s.showFps, s.vsync, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc,
+             s.tileMenus, s.gameDither, s.crtGamma, s.hdr, s.hdrPeak, s.hdrPaper, s.showFps, s.vsync, s.pauseInMenu, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc,
              kLanguageNames[std::clamp(s.language, 0, kLanguageCount - 1)], s.controllerPort,
              kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
              s.fastDisc, s.invincible, s.passTorture, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
@@ -356,6 +358,8 @@ bool save() {
     fprintf(f, "show_fps=%d\n", s.showFps);
     fprintf(f, "# V-Sync: frames wait for the display's refresh (0: shown as soon as they are ready)\n");
     fprintf(f, "vsync=%d\n", s.vsync);
+    fprintf(f, "# the game holds still while this menu is open in play\n");
+    fprintf(f, "pause_in_menu=%d\n", s.pauseInMenu);
     fprintf(f, "# a generic shader draws objects whose own shader is still compiling (no pop-in)\n");
     fprintf(f, "ubershaders=%d\n", s.ubershaders);
     fprintf(f, "# every shader this PC has seen compiled before the game starts (0: start at once, shaders compile in play)\n");
@@ -364,6 +368,7 @@ bool save() {
     fprintf(f, "full_cpu_speed=%d\n", s.fullCpuSpeed);
     fprintf(f, "hud_edges=%d\n", s.hudEdges);
     fprintf(f, "# cutscenes and event cameras without the black bars above and below (1)\n");
+    fprintf(f, "# cutscenes' black bars: 0 kept, 1 left out (the whole picture), 2 fill the widescreen (zoomed, the sides opened up)\n");
     fprintf(f, "no_letterbox=%d\n", s.noLetterbox);
     fprintf(f, "# the dark ring of the crawl view (first person in a duct or under a wall); 0: left out\n");
     fprintf(f, "crawl_shade=%d\n", s.crawlShade);
@@ -478,6 +483,8 @@ bool save() {
     fprintf(f, "touch_controls=%d\n", s.touchControls);
     fprintf(f, "touch_size=%d\n", s.touchSize);
     fprintf(f, "touch_opacity=%d\n", s.touchOpacity);
+    fprintf(f, "# a touch on no button: the left half the stick, the right half the C-stick (each where the thumb lands)\n");
+    fprintf(f, "touch_halves=%d\n", s.touchHalves);
     fprintf(f, "# where each control was moved (Arrange controls): <control>=<x>,<y>,<scale>[,hidden], ';' between; empty: the default\n");
     fprintf(f, "touch_layout=%s\n", s.touchLayout.c_str());
     fprintf(f, "# RetroAchievements (softcore): the account and its login token (not the password)\n");

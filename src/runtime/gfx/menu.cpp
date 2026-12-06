@@ -708,6 +708,32 @@ bool rebindingNow() {
 // (the controller's and keyboard's cursor; hovering with a moving mouse selects too) and gets
 // this frame's left/right, accept and clear presses.
 float s_ui = 1.f;      // size of the UI: the display's height / 1080
+// On a phone the display's height is a few centimeters: the UI made for a 1080-line monitor was too
+// small to read and to hit (issue #27). A touch screen under 4 inches tall (its pixels over Android's
+// density) gets a UI up to 1.6 times bigger, and the panel takes the whole screen.
+float touchUiBoost(ImVec2 disp) {
+#ifdef __ANDROID__
+    static float boost = 0.f;
+    static float seenH = -1.f;
+    if (disp.y != seenH) {
+        seenH = disp.y;
+        boost = 1.f;
+        if (SDL_Window* w = aurora_get_window()) {
+            const float density = SDL_GetWindowDisplayScale(w);  // (Android: the display's density, 160 dpi = 1)
+            int pw = 0, ph = 0;
+            SDL_GetWindowSizeInPixels(w, &pw, &ph);
+            const float inches = density > 0.f ? float(std::min(pw, ph)) / (160.f * density) : 99.f;
+            if (inches < 4.f) boost = std::clamp(4.f / std::max(inches, 1.f), 1.f, 1.6f);
+            logf("menu", "touch screen %.1f inches tall (density %.2f): the menu %.2f times bigger", inches, density, boost);
+        }
+    }
+    return boost;
+#else
+    if (const char* e = getenv("R2_MENU_BOOST")) return std::clamp(float(atof(e)), 1.f, 2.f);  // (tests: a phone's layout)
+    (void)disp;
+    return 1.f;
+#endif
+}
 float s_valueX = 0.f;  // where values start in a row
 struct RowInput {
     int dx = 0;       // left -1 / right +1 (repeating while held)
@@ -1278,6 +1304,8 @@ void updatePoll() {
     }
 }
 
+void setOpen(bool open);  // (below)
+
 void pageGame(settings::Settings& s) {
     if (discBrowserShown()) {
         pageBrowse(s);
@@ -1288,6 +1316,31 @@ void pageGame(settings::Settings& s) {
         return;
     }
     updateSection();
+    if (!s_launcher) {  // in play: what is wanted most, first (issue #27)
+        heading("QUICK");
+        if (buttonRow("Resume", "BACK TO THE GAME", "Close this menu and go on playing.", kAmber)) setOpen(false);
+        {
+            settings::Settings& st = settings::get();
+            const bool sel = rowBegin("State slot", "The slot the save state buttons below and the hotkeys use.");
+            const std::string info = state::slotInfo(st.stateSlot);
+            char buf[64];
+            snprintf(buf, sizeof buf, "SLOT %d   %s", st.stateSlot, info.empty() ? "EMPTY" : info.c_str());
+            const int cur = st.stateSlot - 1;
+            const int next = choiceStep(cur, state::kSlots, selector("qslot", buf, cur > 0, cur < state::kSlots - 1, sel), sel);
+            if (next != cur) {
+                st.stateSlot = next + 1;
+                s_changed = true;
+            }
+        }
+        if (buttonRow("Save state", "SAVE", "Saves the game as it is right now into the slot.")) {
+            state::request(state::Op::Save, settings::get().stateSlot);
+            setOpen(false);
+        }
+        if (buttonRow("Load state", "LOAD", "Puts the game back the way it was saved in the slot.")) {
+            state::request(state::Op::Load, settings::get().stateSlot);
+            setOpen(false);
+        }
+    }
     heading("GAME");
     if (s_launcher) {
         if (buttonRow("Start game", discReady() ? "LAUNCH" : "CHOOSE THE DISC FIRST",
@@ -1386,6 +1439,10 @@ void pageGame(settings::Settings& s) {
         quitToDesktop();
     }
     heading("GAMEPLAY");
+    if (toggleRow("Pause in this menu", s.pauseInMenu,
+                  "The game holds still while this menu is open in play: no time passes for it, sound stops, and it "
+                  "goes on where it was when the menu closes. Off: the game keeps running behind the menu."))
+        s_changed = true;
     if (toggleRow("Fast loading", s.fastDisc,
                   "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner. What the game "
                   "streams as it plays (cutscenes, the credits' movie, music and voices) still comes at the drive's "
@@ -1449,11 +1506,21 @@ void pageGame(settings::Settings& s) {
                   "The game starts on the title screen: the logos and the intro movie are skipped. The memory card "
                   "check still asks if your card needs it. (Start skips cutscenes in the game itself.)"))
         s_changed = true;
-    if (toggleRow("Remove letterbox", s.noLetterbox,
-                  "Cutscenes and the game's event cameras fill the screen: the black bars above and below are left "
-                  "out and the whole picture shows (the game draws it all behind them). Subtitles then sit over the "
-                  "picture."))
-        s_changed = true;
+    {
+        const bool sel = rowBegin("Letterbox",
+                                  "The black bars of cutscenes and the game's event cameras. Remove: they are left out and "
+                                  "the whole picture shows - the game draws it all behind them, also what they were "
+                                  "meant to hide (the edges of a set). Fill: in widescreen the picture between them is "
+                                  "zoomed to the screen's height and opens up at the sides, framed as the game framed "
+                                  "it (at 4:3 the bars stay). Subtitles then sit over the picture.");
+        static const char* const kNames[] = {"KEEP", "REMOVE", "FILL THE SCREEN"};
+        const int cur = std::clamp(s.noLetterbox, 0, 2);
+        const int next = choiceStep(cur, 3, selector("letterbox", kNames[cur], cur > 0, cur < 2, sel), sel);
+        if (next != cur) {
+            s.noLetterbox = next;
+            s_changed = true;
+        }
+    }
 }
 
 // --- HDR (Aurora patch 0060) -----------------------------------------------------------------------
@@ -3079,6 +3146,10 @@ void pageTouch() {
         s_changed = true;
     if (percentRow("Opacity", st.touchOpacity, "How much of the picture shows through the on-screen controls.", 20, 100, 5))
         s_changed = true;
+    if (toggleRow("Sticks on the screen's halves", st.touchHalves,
+                  "On: a touch on no button in the left half of the screen is the control stick, in the right half the "
+                  "C-stick (the corner view), each centered where the thumb lands. Off: the stick only near its place."))
+        s_changed = true;
     if (s_launcher) {
         infoRow("Arrange controls", "IN GAME", "Start the game, then open this page with the menu button: the controls are arranged over the picture.", kDim);
     } else if (buttonRow("Arrange controls", "ARRANGE",
@@ -3610,14 +3681,16 @@ bool drawMenu(settings::Settings& s, float t) {
 
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 disp = io.DisplaySize;
-    s_ui = std::clamp(disp.y / 1080.f, 0.6f, 3.f);
+    const float boost = touchUiBoost(disp);
+    s_ui = std::clamp(disp.y / 1080.f, 0.6f, 3.f) * boost;
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
 
     // the game behind: dimmed, the radar over it (the launcher: nothing behind yet)
     bg->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 6, 3, s_launcher ? 255 : 205));
     radarBackdrop(bg, disp, t);
 
-    const float w = std::min(disp.x * 0.86f, disp.y * 1.45f), h = disp.y * 0.86f;
+    // (a phone: the whole screen)
+    const float w = boost > 1.f ? disp.x * 0.98f : std::min(disp.x * 0.86f, disp.y * 1.45f), h = disp.y * (boost > 1.f ? 0.98f : 0.86f);
     const ImVec2 a((disp.x - w) * 0.5f, (disp.y - h) * 0.5f), b(a.x + w, a.y + h);
     panel(bg, a, b, 34.f * s_ui, kPanelTop, kPanelBottom, alpha(kGold, 200), 1.5f * s_ui);
     brackets(bg, a, b, 46.f * s_ui, kAmber, 2.f * s_ui);
@@ -4086,10 +4159,10 @@ void hudFrameEnd(bool world) {
     static bool lastAim = false;
     const bool aim = on && firstPersonAim() && !gamePaused();
     if (aim != lastAim) AuroraSetHudAimView(lastAim = aim);
-    // Remove letterbox (the setting): the bars of cutscenes and event cameras left out
+    // Letterbox (the setting): the bars of cutscenes and event cameras kept, left out or filled (Aurora)
     static int lastBars = -1;
-    const int bars = settings::get().noLetterbox ? 1 : 0;
-    if (bars != lastBars) AuroraSetNoLetterbox((lastBars = bars) != 0);
+    const int bars = std::clamp(settings::get().noLetterbox, 0, 2);
+    if (bars != lastBars) AuroraSetLetterboxMode(lastBars = bars);
 }
 
 // Perspective aspects the game's cameras were widened to (hle_CameraSetup): Aurora shows those
@@ -4254,6 +4327,26 @@ void applyLetterboxFill() {
     AuroraSetLetterboxFill(fill);
 }
 
+// The touch controls' PAUSE holds the whole game (gx_bridge.cpp pauseLoop): the picture dimmed and a card
+// in the menus' look; a touch, a button or a key goes on.
+void pausedCard() {
+    ImGuiContext* ctx = ImGui::GetCurrentContext();
+    if (!ctx || !ctx->WithinFrameScope) return;
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    const float ui = std::clamp(disp.y / 1080.f, 0.6f, 3.f) * touchUiBoost(disp);
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    dl->AddRectFilled(ImVec2(0, 0), disp, IM_COL32(0, 6, 3, 150));
+    const float w = std::min(disp.x * 0.8f, 720.f * ui), h = 190.f * ui;
+    const ImVec2 a((disp.x - w) * 0.5f, (disp.y - h) * 0.5f), b(a.x + w, a.y + h);
+    panel(dl, a, b, 24.f * ui, kPanelTop, kPanelBottom, alpha(kGold, 200), 1.5f * ui);
+    brackets(dl, a, b, 30.f * ui, kAmber, 2.f * ui);
+    const float px = 56.f * ui, tr = 12.f * ui;
+    drawText(dl, s_fontBig, px, ImVec2(disp.x * 0.5f - textWidth(s_fontBig, px, "PAUSED", tr) * 0.5f, a.y + 36.f * ui), kGold, "PAUSED", tr);
+    const char* sub = "TOUCH THE SCREEN OR PRESS A BUTTON TO GO ON";
+    const float spx = 20.f * ui, str = 2.f * ui;
+    drawText(dl, s_font, spx, ImVec2(disp.x * 0.5f - textWidth(s_font, spx, sub, str) * 0.5f, b.y - 56.f * ui), kHolo, sub, str);
+}
+
 void applyDisplaySettings() {
     const settings::Settings& s = settings::get();
     static int vsyncApplied = -1;  // (Aurora started with the setting: gx_bridge.cpp)
@@ -4354,6 +4447,24 @@ void menuDraw() {
     }
     ImGuiContext* ctx = ImGui::GetCurrentContext();
     if (!ctx || !ctx->WithinFrameScope) return;
+    // R2_MENU_AT=<seconds> / R2_MENU_CLOSE_AT=<seconds> (tests): the menu opened, then closed, at those times
+    {
+        static const double openAt = getenv("R2_MENU_AT") ? atof(getenv("R2_MENU_AT")) : -1.0;
+        static const double closeAt = getenv("R2_MENU_CLOSE_AT") ? atof(getenv("R2_MENU_CLOSE_AT")) : -1.0;
+        static const u64 t0 = tbNow();
+        static bool opened = false, closed = false;
+        const double t = double(tbNow() - t0) / double(kTbClock);
+        if (openAt >= 0.0 && !opened && t >= openAt) {
+            opened = true;
+            logf("menu", "test: menu opened");
+            setOpen(true);
+        }
+        if (closeAt >= 0.0 && opened && !closed && t >= closeAt) {
+            closed = true;
+            logf("menu", "test: menu closed");
+            setOpen(false);
+        }
+    }
     static bool testOpen = envFlag("R2_MENU");  // screenshots of the menu in automated runs
     if (testOpen) {
         testOpen = false;

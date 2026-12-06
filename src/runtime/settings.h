@@ -116,6 +116,9 @@ struct Settings {
     int crtGamma = 100;
     int fps = 60;  // 60, 90, 120 or 144: the emulated retrace rate
     bool showFps = false;
+    // The game holds still while the port's menu is open in play (gx_bridge.cpp pauseWhileMenuOpen;
+    // issue #27): no time passes for it, as on the console's own pause
+    bool pauseInMenu = true;
     // V-Sync: each frame waits for the display's refresh (Aurora's Fifo present mode). Off (the
     // default): frames go out as soon as they are ready (Mailbox: no tearing where the system has
     // it, else Immediate); the game paces itself on the emulated retrace either way
@@ -145,7 +148,10 @@ struct Settings {
     bool backgroundAudio = true;  // keep playing while the window is in the background
     Speakers speakers = Speakers::Auto;
     // game
-    bool noLetterbox = false;    // the black bars of cutscenes and event cameras left out (the whole 4:3 picture)
+    // The black bars of cutscenes and event cameras (setting no_letterbox): 0 kept, 1 left out (the whole
+    // picture behind them shows), 2 fill - in widescreen the band between them zoomed to the screen's
+    // height, the sides opening up (issue #43: what the bars hid stays hidden); at 4:3 the bars stay
+    int noLetterbox = 0;
     // The crawl view's dark ring (first person in a duct or a gap under a wall; hle_ShadeRingDraw):
     // shown as the game draws it (a soft gradient toward the screen's edges), or left out
     bool crawlShade = true;
@@ -256,6 +262,9 @@ struct Settings {
     // for each control the player moved, ';' between - x / y as fractions of the screen's width / height
     bool touchControls = true;
     int touchSize = 100, touchOpacity = 100;  // 60..160, 20..100
+    // A touch on no button: the left half of the screen the control stick, the right half the C-stick
+    // (the corner view), each centered where the thumb lands (issue #27); off: the stick near its place
+    bool touchHalves = true;
     std::string touchLayout;
     // save states (savestate.cpp): the slot the hotkeys use, and the hotkeys (hotkeys.cpp), each a
     // combination held together: controller buttons by SDL name, keys by SDL key name, " + "

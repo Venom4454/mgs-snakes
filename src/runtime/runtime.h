@@ -66,6 +66,7 @@ void profilerStart();  // profiler.cpp: R2_PROFILE=<seconds> (call on the guest'
 // perf line every 30 s. diagStart on the guest's host thread; diagFramePresented per frame.
 void diagStart();
 void diagFramePresented(u32 draws, u64 presentTb);  // presentTb: time in aurora_end_frame
+void diagPause(bool paused);  // the game paused (gfx pauseLoop): no stall reports, the perf window starts over after
 // gx_bridge.cpp: the game thread's time waiting for Aurora's render thread (syncs, a free frame slot)
 extern u64 g_auroraWaitTb;
 extern u64 g_idleTb;  // time the guest's host thread waited for the next event (idleWait)
@@ -237,6 +238,7 @@ namespace gfx {
 bool menuOpen();  // gfx/menu.cpp: the settings menu has the controls (the game sees idle pads)
 bool launcherShowing();  // gfx/menu.cpp: the launcher is up (the game has not started)
 void toast(const std::string& text, double seconds = 2.5);  // gfx/menu.cpp: a short message on screen
+void requestPause();  // gfx/gx_bridge.cpp: hold the whole game until a touch, a button or a key (the touch PAUSE)
 // gfx/touch.cpp: on-screen touch controls (Android): every SDL event, drawn inside a frame,
 // merged into port 1's PADStatus (false: not in use)
 void touchEvent(const void* sdlEvent);

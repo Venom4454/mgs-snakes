@@ -92,11 +92,12 @@
       "defaults": { "crawl_shade": "1" }
     },
     {
-      "id": "no_letterbox", "label": "Remove letterbox", "group": "Game",
-      "help": "Cutscenes and the game's event cameras fill the screen, without the black bars above and below.",
+      "id": "no_letterbox", "label": "Letterbox", "group": "Game",
+      "help": "The black bars of cutscenes and event cameras. Remove: the whole picture shows, also what the bars hid. Fill: in widescreen the picture between them is zoomed to the screen's height and opens up at the sides (at 4:3 the bars stay).",
       "choices": [
-        { "label": "Off", "set": { "no_letterbox": "0" } },
-        { "label": "On", "set": { "no_letterbox": "1" } }
+        { "label": "Keep", "set": { "no_letterbox": "0" } },
+        { "label": "Remove", "set": { "no_letterbox": "1" } },
+        { "label": "Fill the screen", "set": { "no_letterbox": "2" } }
       ],
       "defaults": { "no_letterbox": "0" }
     },
@@ -267,6 +268,15 @@
         { "label": "On", "set": { "show_fps": "1" } }
       ],
       "defaults": { "show_fps": "0" }
+    },
+    {
+      "id": "pause_in_menu", "label": "Pause in the menu", "group": "Game",
+      "help": "The game holds still while the port's menu is open in play. Off: it keeps running behind the menu.",
+      "choices": [
+        { "label": "Off", "set": { "pause_in_menu": "0" } },
+        { "label": "On", "set": { "pause_in_menu": "1" } }
+      ],
+      "defaults": { "pause_in_menu": "1" }
     },
     {
       "id": "vsync", "label": "V-Sync", "group": "Display",

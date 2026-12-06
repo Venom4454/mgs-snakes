@@ -108,6 +108,12 @@ void eventsSaveState(state::Writer& w);
 void eventsLoadState(state::Reader& r);
 void hwSaveState(state::Writer& w);  // devices and ARAM
 void hwLoadState(state::Reader& r);
+// A pause of the game (gfx: the menu, the touch controls' PAUSE): every timestamp a load moves by its
+// tbDelta moves on by the pause's length - the guest's time base stands still meanwhile, and no event
+// comes due in a rush afterwards
+void cpuTimeShift(s64 d);
+void eventsTimeShift(s64 d);
+void hwTimeShift(s64 d);
 void gxFifoSaveState(state::Writer& w);
 void gxFifoLoadState(state::Reader& r);
 void musyxSaveState(state::Writer& w);
