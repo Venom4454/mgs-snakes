@@ -38,6 +38,8 @@
 #include "build_info.h"
 #include "mods.h"
 #include "runtime.h"
+#include "settings.h"
+#include "update.h"
 
 namespace rt::sysinfo {
 namespace {
@@ -178,11 +180,8 @@ std::string gpuLine() {
 }  // namespace
 
 void logStart() {
-#ifdef R2_RELEASE_BUILD
-    const char* package = "release";
-#else
-    const char* package = "built from source";
-#endif
+    // (R2_RELEASE_BUILD reaches update.cpp only: asked from there)
+    const char* package = update::releaseBuild() ? "release" : "built from source";
 #ifdef _WIN32
     const std::string pkg = std::string(package) + (mods::dataDirGiven() ? ", its data in the folder given (--data or RecompLauncher's)"
                                                      : mods::portable() ? ", portable (user folder next to the program)"
@@ -192,7 +191,7 @@ void logStart() {
 #else
     const std::string pkg = getenv("APPIMAGE") ? std::string(package) + ", AppImage" : std::string(package);
 #endif
-    logf("session", "build %s, %s; started %s", R2_GIT_COMMIT, pkg.c_str(), startedBy().c_str());
+    logf("session", "build %s of %s, %s; started %s", R2_GIT_COMMIT, R2_GIT_DATE, pkg.c_str(), startedBy().c_str());
 
     const unsigned cores = std::thread::hardware_concurrency();
 #ifdef _WIN32
@@ -244,7 +243,13 @@ void logDisplay() {
     logf("display", "%s: %dx%d at %.2f Hz, scale %.2f, HDR %s at the display; %d display%s", name ? name : "?",
          m ? m->w : 0, m ? m->h : 0, m ? double(m->refresh_rate) : 0.0, double(SDL_GetWindowDisplayScale(w)), hdr ? "on" : "off",
          count, count == 1 ? "" : "s");
-    logf("display", "window %dx%d (%dx%d pixels), %s", ww, wh, pw, ph, full ? "fullscreen" : "windowed");
+    // fullscreen: SDL's borderless window over the desktop, unless a display mode was set (exclusive)
+    const SDL_DisplayMode* fm = full ? SDL_GetWindowFullscreenMode(w) : nullptr;
+    char kind[96];
+    if (!full) snprintf(kind, sizeof kind, "windowed");
+    else if (!fm) snprintf(kind, sizeof kind, "fullscreen (borderless, over the desktop)");
+    else snprintf(kind, sizeof kind, "fullscreen (exclusive, %dx%d at %.2f Hz)", fm->w, fm->h, double(fm->refresh_rate));
+    logf("display", "window %dx%d (%dx%d pixels), %s; V-Sync %s", ww, wh, pw, ph, kind, settings::get().vsync ? "on" : "off");
 }
 
 }  // namespace rt::sysinfo

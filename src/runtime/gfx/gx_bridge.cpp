@@ -278,7 +278,9 @@ void gpSync() {
         const u64 t0 = tbNow();
         fifo::drain();
         s_syncs++;
-        s_syncTb += tbNow() - t0;
+        const u64 dt = tbNow() - t0;
+        s_syncTb += dt;
+        g_auroraWaitTb += dt;
     }
 }
 
@@ -287,7 +289,9 @@ void ensureFrame() {
     pollEvents();
     const u64 t0 = tbNow();
     s_inFrame = aurora_begin_frame();
-    s_beginTb += tbNow() - t0;
+    const u64 dt = tbNow() - t0;
+    s_beginTb += dt;
+    g_auroraWaitTb += dt;
     if (s_inFrame && s_testClear) {
         aur(GX_AURORA_CLEAR);
         fifo::write_u8(0x0F);  // whole target, color, alpha, depth
@@ -2214,7 +2218,9 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     }
     msaaCheckBegin();  // (a start with 4x MSAA that froze last time: off now)
     cfg.msaa = settings::get().msaa >= 4 ? 4 : 1;  // (WebGPU: 1 or 4 samples)
-    cfg.vsync = false;  // the game paces itself on the emulated retrace
+    // The game paces itself on the emulated retrace; V-Sync (the setting) only makes presents wait
+    // for the display's refresh as well (issue #45: try it when a driver forces its own)
+    cfg.vsync = settings::get().vsync;
     s_testClear = envFlag("R2_GFX_TEST");
     if (const char* d = getenv("R2_GX_DUMP")) {
         char* end = nullptr;

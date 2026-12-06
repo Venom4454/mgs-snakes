@@ -269,6 +269,15 @@
       "defaults": { "show_fps": "0" }
     },
     {
+      "id": "vsync", "label": "V-Sync", "group": "Display",
+      "help": "On: each frame waits for the display's refresh. Off: shown as soon as it is ready, without tearing where the system allows it. If the frame rate drops in fullscreen, try the other setting.",
+      "choices": [
+        { "label": "Off", "set": { "vsync": "0" } },
+        { "label": "On", "set": { "vsync": "1" } }
+      ],
+      "defaults": { "vsync": "0" }
+    },
+    {
       "id": "precompile_shaders", "label": "Prepare shaders at start", "group": "Display",
       "help": "Before the game starts, compiles every shader it has used on this computer. Off: it starts at once and objects may pop in while their shaders compile.",
       "choices": [

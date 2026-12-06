@@ -21,6 +21,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include <aurora/gfx.h>
+
 #include "hw/musyx_dsp.h"
 #include "runtime.h"
 
@@ -288,12 +290,34 @@ void stallWatchdog() {
 // --- the 30-second perf line ---------------------------------------------------------------
 struct PerfWindow {
     u64 start = 0, last = 0, frames = 0, slow = 0, longest = 0, draws = 0, idleAtStart = 0, present = 0;
+    u64 auroraWaitAtStart = 0, presentsAtStart = 0, displayNsAtStart = 0;  // (the renderer's figures, issue #45)
 };
 PerfWindow s_perf;
+
+void perfWindowStart(PerfWindow& w, u64 now) {
+    w = PerfWindow{};
+    w.start = w.last = now;
+    w.idleAtStart = g_idleTb;
+    w.auroraWaitAtStart = g_auroraWaitTb;
+    u64 acquire = 0, present = 0;
+    aurora_get_present_timing(&w.presentsAtStart, &acquire, &present);
+    w.displayNsAtStart = acquire + present;
+}
+
+const char* presentModeName(u32 mode) {  // (WGPUPresentMode)
+    switch (mode) {
+    case 1: return "Fifo";
+    case 2: return "FifoRelaxed";
+    case 3: return "Immediate";
+    case 4: return "Mailbox";
+    default: return "?";
+    }
+}
 
 }  // namespace
 
 u64 g_idleTb = 0;  // events.cpp idleWait: time the game thread spent waiting for the next event
+u64 g_auroraWaitTb = 0;
 
 void diagStart() {
 #ifdef _WIN32
@@ -308,8 +332,7 @@ void diagFramePresented(u32 draws, u64 presentTb) {
     s_lastPresent.store(now, std::memory_order_relaxed);
     PerfWindow& w = s_perf;
     if (!w.start) {
-        w.start = w.last = now;
-        w.idleAtStart = g_idleTb;
+        perfWindowStart(w, now);
         return;
     }
     const u64 interval = now - w.last, period = u64(double(kTbClock) / viRate());
@@ -322,15 +345,22 @@ void diagFramePresented(u32 draws, u64 presentTb) {
     if (now - w.start < 30 * kTbClock) return;
     const double secs = double(now - w.start) / double(kTbClock);
     const double busy = 100.0 * (1.0 - double(g_idleTb - w.idleAtStart) / double(now - w.start));
+    const double frames = double(std::max<u64>(w.frames, 1));
+    // The game thread waiting for the renderer (the GPU work it sent, a free frame slot), and the
+    // renderer waiting for the display (a swap chain image, Present: V-Sync, or a driver forcing it)
+    u64 presents = 0, acquire = 0, present = 0;
+    aurora_get_present_timing(&presents, &acquire, &present);
+    const u64 shown = presents - w.presentsAtStart;
+    const double displayMs = shown ? double(acquire + present - w.displayNsAtStart) / 1e6 / double(shown) : 0.0;
     logf("perf", "%.0f s: %.1f fps at %.0f Hz, %llu frames over %.1f ms, longest %.0f ms, %llu draws/frame, game thread "
-                 "busy %.0f%% (presenting %.1f ms/frame), level %u, %s",
+                 "busy %.0f%% (presenting %.1f ms/frame, waiting for the renderer %.1f ms/frame), renderer waiting for "
+                 "the display %.1f ms/present (%s), level %u, %s",
          secs, double(w.frames) / secs, viRate(), (unsigned long long)w.slow, 1500.0 / viRate(),
          double(w.longest) * 1000.0 / double(kTbClock), (unsigned long long)(w.draws / std::max<u64>(w.frames, 1)),
-         std::clamp(busy, 0.0, 100.0), double(w.present) * 1000.0 / double(kTbClock) / double(std::max<u64>(w.frames, 1)),
-         levelByte(), audio::perfText().c_str());
-    w = PerfWindow{};
-    w.start = w.last = now;
-    w.idleAtStart = g_idleTb;
+         std::clamp(busy, 0.0, 100.0), double(w.present) * 1000.0 / double(kTbClock) / frames,
+         double(g_auroraWaitTb - w.auroraWaitAtStart) * 1000.0 / double(kTbClock) / frames, displayMs,
+         presentModeName(aurora_get_present_mode()), levelByte(), audio::perfText().c_str());
+    perfWindowStart(w, now);
 }
 
 void profilerStart() {
