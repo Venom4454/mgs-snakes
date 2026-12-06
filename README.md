@@ -62,7 +62,9 @@ The port's menu opens with F1, or Back + Start on a controller in play (Back alo
   changed on the CONTROLS page with the keyboard shown, and "Aim with the right mouse button" plays
   as Metal Gear Solid V: hold it to aim, left click to fire), mouse and gyro aiming in first
   person (the mouse turns the view directly, with no top speed; "Raw mouse look" off steers the
-  game's stick instead), Invert Y and rebinding. L3 puts a drawn weapon down without firing, as in
+  game's stick instead), Invert Y and rebinding: in the MGS2 layout each action (weapon, punch,
+  crawl, action, first person, moving with the weapon up, pause, codec) takes any controller
+  button, and the GameCube layout's rows say what each button does. L3 puts a drawn weapon down without firing, as in
   the Master Collection (R3 or off in the menu; N or the right click on the keyboard), and LB held
   with the weapon up moves Snake with it aimed. A tap of LT / RT takes the item / weapon off or
   puts it back on and a hold opens the window, digital triggers and the keyboard included ("Quick
