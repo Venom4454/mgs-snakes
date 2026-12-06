@@ -126,7 +126,17 @@ void defaultKeyboard() {
 
 // Aurora's keyboard bindings feed port 1 only with keyboard_layout=gamecube (Aurora patch 0059);
 // the player's own GameCube key bindings stay stored for that layout either way.
-void useAuroraKeyboard(int keyboardLayout) { aurora::pad::set_keyboard_enabled(0, keyboardLayout == 2); }
+// Test runs (R2_BACKGROUND, R2_HEADLESS, R2_INPUT) never read the real keyboard and mouse: their window
+// can still get the keyboard focus, and then took the keys typed on the PC meanwhile (a run of 2026-12-06
+// lost a scripted press to them). Scripted keys come from R2_KEY_SCRIPT.
+bool automatedInput() {
+    static const bool a = envFlag("R2_BACKGROUND") || envFlag("R2_HEADLESS") || getenv("R2_INPUT");
+    return a;
+}
+
+void useAuroraKeyboard(int keyboardLayout) {
+    aurora::pad::set_keyboard_enabled(0, keyboardLayout == 2 && (!automatedInput() || getenv("R2_KEY_EVENTS")));
+}
 
 // --- controller updates off the game thread ---------------------------------------------------
 // SDL rescans its controllers inside SDL_UpdateJoysticks when Windows reports a device change:
@@ -1109,7 +1119,7 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     Inputs k[kKbmActionCount];
     for (int i = 0; i < kKbmActionCount; i++) k[i] = bound(i);
     SDL_Window* win = aurora_get_window();
-    const bool focus = win && SDL_GetKeyboardFocus() == win;
+    const bool focus = win && SDL_GetKeyboardFocus() == win && !automatedInput();
     const bool* ks = SDL_GetKeyboardState(nullptr);
     auto key = [&](SDL_Scancode sc) {
         return sc != SDL_SCANCODE_UNKNOWN && ((focus && ks && ks[sc]) || (!s_keyScript.empty() && scriptHeld(int(sc))));
