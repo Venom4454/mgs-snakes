@@ -1436,8 +1436,12 @@ void poll() {
     // after the game's own ~0.5 s, and a digital trigger (a Switch Pro Controller's ZL / ZR, the
     // keyboard's keys) is always the full pull, so every hold waited that long (issue #49); with the
     // click the window opens at once, as before 1.1.0. A pull short of the click counts the same.
+    // Up against a wall the click goes through at once: there the triggers peek around the wall's
+    // corner, and the game peeks on the click only, never on the pull (issue #51; measured at the
+    // dock's first wall: the click alone peeks, the full pull alone does not).
     static int heldPolls[2] = {};
-    if (settings::get().triggerQuick && st[0].err == PAD_ERR_NONE && gameInPlay() && !codecOpen() && !gamePaused()) {
+    if (settings::get().triggerQuick && st[0].err == PAD_ERR_NONE && gameInPlay() && !codecOpen() && !gamePaused() &&
+        !snakeAgainstWall()) {
         constexpr int kTapPolls = 12;  // (0.2 s)
         constexpr u8 kPulled = 30;     // (PADClamp's trigger threshold: the game sees less as 0)
         const u16 bits[2] = {PAD_TRIGGER_L, PAD_TRIGGER_R};
@@ -1454,6 +1458,12 @@ void poll() {
         }
     } else {
         heldPolls[0] = heldPolls[1] = 0;
+        // (against a wall, half a pull counts as the click too: the peek on a firm press, as the
+        // Master Collection's L2 / R2, not only at the end of the trigger's travel)
+        if (settings::get().triggerQuick && st[0].err == PAD_ERR_NONE && gameInPlay() && snakeAgainstWall()) {
+            if (st[0].triggerLeft >= 100) st[0].button |= PAD_TRIGGER_L;
+            if (st[0].triggerRight >= 100) st[0].button |= PAD_TRIGGER_R;
+        }
     }
     if (s_holdStart) {
         if (st[0].err != PAD_ERR_NONE) {

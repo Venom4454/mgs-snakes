@@ -826,6 +826,18 @@ bool gamePaused() {
     return s_inPlay && flags && (rd32(flags) & 0x40000);
 }
 
+// Snake up against a wall (issue #51: the triggers peek around its corner there): his actor's +0x220
+// is -1 away from walls and the wall's number (0x800, 0x801) from the moment he walks into one, about
+// 0.3 s before the game turns the camera to him flattened against it; +0x218 then points at the wall.
+// Found at the cargo dock's first wall (memory diffs walking into it and away, twice).
+bool snakeAgainstWall() {
+    static const u32 actorPtr = gameSym("SnakeActorPtr");
+    if (!s_inPlay || !actorPtr) return false;
+    const u32 actor = rd32(actorPtr);
+    if (!isMem1(actor) || !isMem1(actor + 0x224)) return false;
+    return rd32(actor + 0x220) != 0xFFFFFFFFu;
+}
+
 bool firstPersonAim() {
     static const u32 flag = gameSym("FirstPersonFlag");
     if (!s_inPlay || !flag || codecOpen()) return false;
