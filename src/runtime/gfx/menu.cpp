@@ -3146,8 +3146,9 @@ void pageControls() {
     }
     heading("TRIGGERS");  // (LT items, RT weapons: the pull and the click; never the bumpers)
     if (toggleRow("Quick change on taps", settings::get().triggerQuick,
-                  "On: a short pull of LT / RT takes the item / weapon off or puts it back on, and a held pull opens "
-                  "the window, as in the Master Collection - also with digital triggers and the keyboard. Off: as on "
+                  "On: a tap of LT / RT (under a fifth of a second) takes the item / weapon off or puts it back on, and "
+                  "holding it longer opens the window, as in the Master Collection - also with digital triggers and "
+                  "the keyboard. Off: as on "
                   "the GameCube, where only a light pull quick-changes and a full pull clicks, opening the window at "
                   "once."))
         s_changed = true;
