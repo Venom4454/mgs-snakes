@@ -467,6 +467,8 @@ void cpuSaveState(state::Writer& w) {
     vmSaveState(w);
 }
 
+void cpuTimeShift(s64 d) { s_tbOffset = u64(s64(s_tbOffset) - d); }
+
 void cpuLoadState(state::Reader& r) {
     r.section("CPU ");
     r.pod(s_spr);

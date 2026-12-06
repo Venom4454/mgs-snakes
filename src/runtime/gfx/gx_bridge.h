@@ -19,6 +19,7 @@ void menuDraw();                       // inside a frame, before it ends (ImGui)
 // menu.cpp: the startup screen while shaders compile and textures prefetch (inside a frame)
 void drawShaderProgress(u32 done, u32 total, u64 texDone, u64 texTotal, u64 texBytes);
 void applyDisplaySettings();           // resolution, aspect, fullscreen, frame rate -> Aurora/VI
+void pausedCard();                     // menu.cpp: the PAUSED card over the paused game (inside a frame)
 void applyLetterboxFill();             // menu.cpp: Aurora's letterbox fill for the aspect and XFB height
 u32 xfbLines();                        // gx_bridge.cpp: lines in the XFB the VI shows (0: none yet)
 void hudFrameEnd(bool world);          // menu.cpp: a frame was shown; world: it drew the 3D scene

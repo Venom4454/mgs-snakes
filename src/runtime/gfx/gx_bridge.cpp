@@ -150,6 +150,7 @@ void aur(u16 sub) {
 // frames
 // ---------------------------------------------------------------------------------------
 u64 s_lastPollTb = 0;
+bool s_pauseRequested = false, s_paused = false;  // (pauseLoop, below)
 
 void pollEvents() {
     s_lastPollTb = tbNow();
@@ -161,6 +162,22 @@ void pollEvents() {
             quitToDesktop();
         }
         if (e->type == AURORA_SDL_EVENT) {
+            const auto t = e->sdl.type;
+            // (a touch resumes once lifted - a finger that went down during the pause, not PAUSE's own)
+            static bool fingerDownInPause = false;
+            if (!s_paused) fingerDownInPause = false;
+            if (s_pauseRequested && s_paused && t == SDL_EVENT_FINGER_DOWN) fingerDownInPause = true;
+            if (s_pauseRequested && s_paused && !menuOpen() &&
+                ((t == SDL_EVENT_FINGER_UP && fingerDownInPause) || t == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+                 t == SDL_EVENT_MOUSE_BUTTON_DOWN || (t == SDL_EVENT_KEY_DOWN && !e->sdl.key.repeat && e->sdl.key.key != SDLK_F1))) {
+                s_pauseRequested = false;  // (that press is the resume, not the game's)
+                logf("gfx", "PAUSE: resumed by a %s", t == SDL_EVENT_FINGER_UP ? "touch" : t == SDL_EVENT_GAMEPAD_BUTTON_DOWN ? "button" : "key or click");
+                continue;
+            }
+            // (while PAUSE holds the game its touches go nowhere: no finger left held on a control after)
+            if (s_pauseRequested && s_paused && !menuOpen() &&
+                (t == SDL_EVENT_FINGER_DOWN || t == SDL_EVENT_FINGER_MOTION || t == SDL_EVENT_FINGER_UP || t == SDL_EVENT_FINGER_CANCELED))
+                continue;
             menuEvent(&e->sdl);
             touchEvent(&e->sdl);
             audio::deviceEvent(&e->sdl);
@@ -396,6 +413,47 @@ void frameLog(u64 endStart, u64 endDone) {
 void tileFrameEnd();
 void msaaCheckFrame(u64 frames);  // (below: the 4x MSAA start check)
 
+// --- pausing the game (issue #27) ---------------------------------------------------------------
+// The port's menu open in play (setting pause_in_menu) or the touch controls' PAUSE (requestPause):
+// the game holds still. Right after a frame ends - nothing of the next one sent yet - the game thread
+// draws frames of its own (the menu, or the PAUSED card) until the menu closes or a touch, button or
+// key resumes; then every clock the game reads moves on by the pause (cpu / events / hw TimeShift, as
+// a state load moves them), so its time base stood still and no event comes due in a rush. A save
+// state asked for meanwhile ends it (the game services it at its next safepoint).
+void pauseLoop() {
+    const bool menu = menuOpen() && settings::get().pauseInMenu && !launcherShowing();
+    if (s_paused || !(menu || s_pauseRequested) || state::g_pending || cinematicSkip()) return;
+    s_paused = true;
+    const u64 t0 = tbNow();
+    logf("gfx", "game paused (%s)", menu ? "the menu is open" : "PAUSE");
+    audio::flush();
+    diagPause(true);
+    u64 last = 0;
+    for (;;) {
+        pollEvents();
+        if (!((menuOpen() && settings::get().pauseInMenu) || s_pauseRequested) || state::g_pending) break;
+        ra::idle();
+        if (aurora_begin_frame()) {
+            menuDraw();
+            if (!menuOpen()) pausedCard();  // (no touch controls over it: they rest meanwhile)
+            aurora_end_frame();
+        }
+        // about 60 frames a second (with V-Sync off a frame presents at once)
+        const u64 frame = kTbClock / 60, now = tbNow();
+        if (last && now - last < frame) SDL_Delay(u32((frame - (now - last)) * 1000 / kTbClock));
+        last = tbNow();
+    }
+    const s64 d = s64(tbNow() - t0);
+    cpuTimeShift(d);
+    eventsTimeShift(d);
+    hwTimeShift(d);
+    s_lastPollTb = tbNow();
+    diagPause(false);
+    s_pauseRequested = false;
+    s_paused = false;
+    logf("gfx", "game resumed after %.1f s paused", double(d) / double(kTbClock));
+}
+
 void endFrame() {
     if (!s_inFrame) return;
     menuDraw();
@@ -417,6 +475,7 @@ void endFrame() {
     s_topCopied = false;
     s_hasDisplayCopy = false;
     s_lastFrameTb = tbNow();
+    pauseLoop();
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2379,6 +2438,10 @@ void vblank() {
 }
 
 u64 frames() { return s_frames; }
+
+void requestPause() {
+    if (!launcherShowing()) s_pauseRequested = true;
+}
 
 std::string stats() {
     const AuroraStats* st = aurora_get_stats();

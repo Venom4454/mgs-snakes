@@ -33,7 +33,9 @@ updates itself from the compat downloads.
 
 ## What's in it
 
-The port's menu opens with F1, or Back + Start on a controller in play (Back alone elsewhere).
+The port's menu opens with F1, or Back + Start on a controller in play (Back alone elsewhere). In
+play the game holds still while it is open (GAME > "Pause in this menu"), and its first rows are
+the quick ones: resume, the save state slot, save and load.
 
 - **Both discs.** The game changes to disc 2 by itself when the story gets there: no swapping, no
   menus. GAME > "Disc at start" boots straight from disc 2.
@@ -195,7 +197,10 @@ file" (the same picker; any folder, a memory card or a USB stick), or copy its i
 the memory card, save states and logs are). Both are remembered for the next starts. A controller
 works, and so does touch: the launcher and the menu take taps (drag a page to scroll it), and in
 the game on-screen controls are named for what they do (WEAPON, PUNCH, CROUCH, ACTION, ITEMS,
-WEAPONS, FIRST PERSON, CODEC, PAUSE), with SAVE and LOAD state buttons that take a short hold.
+WEAPONS, FIRST PERSON, CODEC), with SAVE and LOAD state buttons that take a short hold; START opens
+the game's pause screen and PAUSE holds the whole game until the next touch. A touch on no button
+in the left half of the screen is the control stick, in the right half the C-stick (the corner
+view), each where the thumb lands. On a phone the menu is drawn larger, across the whole screen.
 CONTROLS > TOUCH CONTROLS sets their size and opacity, and "Arrange controls" moves, sizes or hides
 each one. The back button or gesture, or the menu button at the left, opens the menu. A save state
 loads only in the session that made it. Updates: the menu says when a new version is out and

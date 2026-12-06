@@ -1621,6 +1621,11 @@ void hwSaveState(state::Writer& w) {
     w.vec(s_aram);
 }
 
+void hwTimeShift(s64 d) {
+    for (u64* t : {&s_viFrameStartTb, &s_viDueTb, &s_aramDoneTb, &s_aiCountBaseTb, &s_aiDue})
+        if (*t) *t = u64(s64(*t) + d);
+}
+
 void hwLoadState(state::Reader& r) {
     r.section("HW  ");
     r.pod(pi_intsr);

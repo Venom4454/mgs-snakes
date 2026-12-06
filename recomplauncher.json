@@ -270,6 +270,15 @@
       "defaults": { "show_fps": "0" }
     },
     {
+      "id": "pause_in_menu", "label": "Pause in the menu", "group": "Game",
+      "help": "The game holds still while the port's menu is open in play. Off: it keeps running behind the menu.",
+      "choices": [
+        { "label": "Off", "set": { "pause_in_menu": "0" } },
+        { "label": "On", "set": { "pause_in_menu": "1" } }
+      ],
+      "defaults": { "pause_in_menu": "1" }
+    },
+    {
       "id": "vsync", "label": "V-Sync", "group": "Display",
       "help": "On: each frame waits for the display's refresh. Off: shown as soon as it is ready, without tearing where the system allows it. If the frame rate drops in fullscreen, try the other setting.",
       "choices": [

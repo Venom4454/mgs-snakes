@@ -327,6 +327,16 @@ void diagStart() {
 #endif
 }
 
+void diagPause(bool paused) {
+    if (paused) {
+        s_lastPresent.store(0, std::memory_order_relaxed);  // (the watchdog waits for the next frame)
+    } else {
+        const u64 now = tbNow();
+        s_lastPresent.store(now, std::memory_order_relaxed);
+        perfWindowStart(s_perf, now);
+    }
+}
+
 void diagFramePresented(u32 draws, u64 presentTb) {
     const u64 now = tbNow();
     s_lastPresent.store(now, std::memory_order_relaxed);

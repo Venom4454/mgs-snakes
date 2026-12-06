@@ -54,7 +54,7 @@ const Def kDefs[kCtlCount] = {
     {"r", "R: WEAPONS", "WEAPONS", "R", PAD_TRIGGER_R},
     {"start", "START", "START", "START", PAD_BUTTON_START},
     {"codec", "CODEC (START + A)", "CODEC", "CODEC", 0},
-    {"pause", "PAUSE (START + B)", "PAUSE", "PAUSE", 0},
+    {"pause", "PAUSE (HOLDS THE GAME)", "PAUSE", "PAUSE", 0},
     {"save", "SAVE STATE (HOLD)", "SAVE", "SAVE", 0},
     {"load", "LOAD STATE (HOLD)", "LOAD", "LOAD", 0},
     {"menu", "MENU", "", "", 0},
@@ -110,6 +110,7 @@ struct Finger {
     u64 downNs;      // when it went down (SAVE / LOAD: the hold)
     bool fired;      // SAVE / LOAD done
     bool applied = false;   // the game's controller has seen it (touchApply)
+    bool floating = false;  // CStick: centered where the thumb landed (cx, cy), not at its place
     bool released = false;  // lifted before that: kept for one more poll, so a quick tap still presses
 };
 
@@ -583,12 +584,25 @@ void touchEvent(const void* p) {
             return;
         }
         case Codec: input::codecPress(); break;
-        case Pause: input::pausePress(); break;
+        case Pause:  // the whole game held (its own pause screen: START)
+            logf("input", "touch: PAUSE");
+            requestPause();
+            s_fingers.clear();
+            return;
         default: break;
         }
-        if (f.ctl < 0 && inStickZone(x, y)) {  // the stick, centered where the thumb landed
+        // a touch on no button: the stick where the thumb landed - with touch_halves the left half of the
+        // screen the stick, the right half the C-stick (issue #27), else near the stick's place
+        const bool halves = settings::get().touchHalves;
+        if (f.ctl < 0 && (halves ? x < s_w * 0.5f : inStickZone(x, y))) {
             const float r = s_place[Stick].r;
             f.ctl = Stick;
+            f.cx = std::clamp(x, r * 0.6f, s_w - r * 0.6f);
+            f.cy = std::clamp(y, r * 0.6f, s_h - r * 0.6f);
+        } else if (f.ctl < 0 && halves && !s_place[CStick].hidden) {
+            const float r = std::max(s_place[CStick].r, s_place[Stick].r * 0.7f);
+            f.ctl = CStick;
+            f.floating = true;
             f.cx = std::clamp(x, r * 0.6f, s_w - r * 0.6f);
             f.cy = std::clamp(y, r * 0.6f, s_h - r * 0.6f);
         }
@@ -621,7 +635,9 @@ bool touchApply(void* padStatus) {
             st.stickX = s8(std::lround(dx * 127.f));
             st.stickY = s8(std::lround(-dy * 127.f));
         } else if (f.ctl == CStick) {
-            float dx = (f.x - c.x) / c.r, dy = (f.y - c.y) / c.r;
+            // (floating: as big as the stick's ring, near enough, so a thumb's swipe turns it fully)
+            const float r = f.floating ? std::max(c.r, s_place[Stick].r * 0.7f) : c.r;
+            float dx = (f.x - (f.floating ? f.cx : c.x)) / r, dy = (f.y - (f.floating ? f.cy : c.y)) / r;
             const float len = std::hypot(dx, dy);
             if (len > 1.f) dx /= len, dy /= len;
             st.substickX = s8(std::lround(dx * 127.f));
@@ -699,18 +715,25 @@ void touchDraw() {
             dl->AddCircleFilled(ImVec2(kx, ky), c.r * 0.44f, withAlpha(stick ? kCyan : kGreen, (stick ? 170.f : 90.f) * o * a), 32);
             continue;
         }
-        disc(c, down[i], sel);
+        // the C-stick: at its place, or its ring where the thumb landed (floating)
+        const Finger* cfloat = nullptr;
+        if (i == CStick)
+            for (const Finger& f : s_fingers)
+                if (f.ctl == CStick && f.floating) cfloat = &f;
+        Place cp = c;
+        if (cfloat) cp.x = cfloat->cx, cp.y = cfloat->cy, cp.r = std::max(c.r, s_place[Stick].r * 0.7f);
+        disc(cp, down[i], sel);
         if (i == CStick) {
-            float kx = c.x, ky = c.y;
+            float kx = cp.x, ky = cp.y;
             for (const Finger& f : s_fingers)
                 if (f.ctl == CStick) {
-                    float dx = f.x - c.x, dy = f.y - c.y;
+                    float dx = f.x - cp.x, dy = f.y - cp.y;
                     const float len = std::hypot(dx, dy);
-                    if (len > c.r) dx *= c.r / len, dy *= c.r / len;
+                    if (len > cp.r) dx *= cp.r / len, dy *= cp.r / len;
                     kx += dx, ky += dy;
                 }
-            dl->AddCircleFilled(ImVec2(kx, ky), c.r * 0.42f, withAlpha(down[i] ? kCyan : kGreen, (down[i] ? 170.f : 80.f) * o * a), 24);
-            drawLabel(dl, font, kx, ky, c.r * 0.9f, "C", textCol);
+            dl->AddCircleFilled(ImVec2(kx, ky), cp.r * 0.42f, withAlpha(down[i] ? kCyan : kGreen, (down[i] ? 170.f : 80.f) * o * a), 24);
+            drawLabel(dl, font, kx, ky, cp.r * 0.9f, "C", textCol);
         } else if (i == DPad) {  // four arrows; the held ones lit
             u16 held = 0;
             for (const Finger& f : s_fingers)

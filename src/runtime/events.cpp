@@ -265,6 +265,17 @@ void eventsSaveState(state::Writer& w) {
     w.pod(s_decPending);
 }
 
+void eventsTimeShift(s64 d) {
+    if (s_decBaseTb) s_decBaseTb = u64(s64(s_decBaseTb) + d);
+    {
+        std::lock_guard lk(s_mu);
+        for (u64& due : s_due)
+            if (due) due = u64(s64(due) + d);
+        recomputeEarliest();
+    }
+    wakeTimer();
+}
+
 void eventsLoadState(state::Reader& r) {
     r.section("EVNT");
     u64 due[EV_COUNT];
