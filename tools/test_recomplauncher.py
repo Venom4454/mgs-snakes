@@ -61,10 +61,17 @@ class ManifestTests(unittest.TestCase):
             self.assertIn(flag, main)
         self.assertIn('"--play"', (ROOT / "src/runtime/gfx/gx_bridge.cpp").read_text(encoding="utf-8"))
 
-    def test_two_discs_of_the_usa_release(self):
+    def test_two_discs(self):
         inputs = manifest()["inputs"]
         self.assertEqual([i["id"] for i in inputs], ["disc1", "disc2"])
-        self.assertEqual([i["label"] for i in inputs], ["Disc 1", "Disc 2"])
+        # The formats named in the label: RecompLauncher takes a compressed image (.rvz, .gcz, .wia,
+        # NKit) as it is only when the label names its kind (its profile.rs check_copy); otherwise it
+        # offers to make a plain .iso first (issue #50: its NKit conversion grew to 40 GB)
+        self.assertEqual([i["label"] for i in inputs],
+                         ["Disc 1 (.rvz, .iso, .gcz, .wia or .nkit.iso)", "Disc 2 (.rvz, .iso, .gcz, .wia or .nkit.iso)"])
+        for i in inputs:
+            for kind in (".rvz", ".gcz", ".wia", ".nkit"):
+                self.assertIn(kind, i["label"].lower())
         for i in inputs:
             self.assertEqual(i["role"], "disc")
             self.assertEqual(i["check"], {"ids": ["GGSEA4", "GGSPA4", "GGSJA4"]})
