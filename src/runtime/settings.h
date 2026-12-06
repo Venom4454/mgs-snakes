@@ -49,6 +49,13 @@ enum KbmId : int {
 inline constexpr const char* kKbmActionKeys[kKbmActionCount] = {
     "up",      "down",    "left",  "right", "walk",  "crawl", "punch",     "action",      "weapon",      "first_person",
     "items",   "weapons", "pause", "codec", "lower", "corner_up", "corner_down", "corner_left", "corner_right"};
+// The controller's actions in the MGS2 layout (input.cpp mgs2Layout; issue #46): each plays the player's
+// own buttons (settings pad_<name>: SDL's gamepad button names, two with a comma; "" = the layout's,
+// "none" = nothing). The triggers stay the items and weapons; in menus the face buttons confirm and
+// cancel by position.
+enum PadId : int { PadWeapon, PadPunch, PadCrawl, PadAction, PadFirst, PadAimMove, PadPause, PadCodec, kPadActionCount };
+inline constexpr const char* kPadActionKeys[kPadActionCount] = {"weapon",       "punch",    "crawl", "action",
+                                                                "first_person", "aim_move", "pause", "codec"};
 inline constexpr const char* kMantisCardNames[] = {"card", "melee", "sunshine", "windwaker", "eternaldarkness", "all", "none"};
 inline constexpr int kMantisCardCount = 7;
 // The game's text and subtitle language (setting language; hle_BootStartGame): "game" = the disc's
@@ -154,6 +161,8 @@ struct Settings {
     // Left/Right/Middle/X1/X2"; "" the layout's), and aiming with the right mouse button (left click
     // fires, punches without it; issue #33)
     std::array<std::string, kKbmActionCount> kbmBinds{};
+    // The controller's buttons for the MGS2 layout's actions (PadId; SDL's button names, "" the layout's)
+    std::array<std::string, kPadActionCount> padBinds{};
     bool aimMouse = false;
     // HDR output (menu.cpp hdrTick, Aurora patch 0060; Windows, a display in HDR mode): the picture's
     // highlights expanded toward hdrPeak nits (0: the display's peak, at most 1000), its white and

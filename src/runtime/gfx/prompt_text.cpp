@@ -184,8 +184,36 @@ std::string capLabel(int code) {
     if (n.rfind("KEYPAD ", 0) == 0) n = n.substr(7);
     return n;
 }
+// The controller's own buttons for the MGS2 layout's pause, codec and weapon (issue #46): when one is
+// not the layout's (Menu, View, X), the prompts show caps with the buttons' names, as for the keyboard
+bool s_padCaps = false;
+int padRoleAction(KeyRole role) {
+    return role == kRolePause ? settings::PadPause : role == kRoleCodec ? settings::PadCodec : settings::PadWeapon;
+}
+bool padButtonsMoved() {
+    const auto one = [](int action, int button) {
+        const auto v = input::padButtons(action);
+        return v.size() == 1 && v[0] == button;
+    };
+    return !one(settings::PadPause, 6 /*start*/) || !one(settings::PadCodec, 4 /*back*/) || !one(settings::PadWeapon, 2 /*west*/);
+}
+std::string padCapLabel(int b) {
+    const bool ps = input::port1PlayStation();
+    static const char* const kXbox[] = {"A",  "B",  "X",  "Y",    "VIEW", "GUIDE", "MENU", "L3",   "R3",   "LB", "RB",
+                                        "UP", "DOWN", "LEFT", "RIGHT", "SHARE", "P1", "P3", "P2", "P4", "PAD"};
+    static const char* const kPs[] = {"CROSS", "CIRCLE", "SQUARE", "TRIANGLE", "CREATE", "PS",    "OPTIONS",
+                                      "L3",    "R3",     "L1",     "R1",       "UP",     "DOWN",  "LEFT",
+                                      "RIGHT", "MIC",    "P1",     "P3",       "P2",     "P4",    "PAD"};
+    if (b < 0 || b >= int(std::size(kXbox))) return "?";
+    return ps ? kPs[b] : kXbox[b];
+}
+
 // the key a prompt shows for its role: the first one bound (the weapon: the right mouse button when it aims)
 KeyIcon keyFor(KeyRole role, int /*style*/) {
+    if (s_padCaps) {
+        const auto v = input::padButtons(padRoleAction(role));
+        return {v.empty() ? std::string("?") : padCapLabel(v[0])};
+    }
     int code = 0;
     if (role == kRoleWeapon && settings::get().aimMouse) {
         code = -2;
@@ -731,6 +759,9 @@ void promptTextUpdate() {
     // the keyboard and mouse used last: their keys (the player's own: a cap each, if it can be drawn -
     // else the game's own text); else the controller's buttons in the MGS2 layout
     bool kb = input::kbmPromptsInUse();
+    // the controller in the MGS2 layout with its pause, codec or weapon on other buttons: their caps
+    s_padCaps = !kb && input::mgs2LayoutInUse() && padButtonsMoved();
+    if (s_padCaps) kb = true;
     std::string keys;
     if (kb) {
         for (KeyRole r : {kRolePause, kRoleCodec, kRoleWeapon}) {
@@ -738,12 +769,13 @@ void promptTextUpdate() {
             if (!drawable(k)) kb = false;
             keys += (k.label.empty() ? "mouse" + std::to_string(k.mouseButton) : k.label) + " ";
         }
+        if (!kb) s_padCaps = false;  // (a name the caps cannot draw: the layout's own prompts)
     }
     static std::string s_keys;
     const bool keysChanged = kb && keys != s_keys;
     if (kb) s_keys = keys;
     const bool want = kb || input::mgs2LayoutInUse();
-    const int style = kb ? (input::kbmLayout() == 1 ? kStyleKbA : kStyleKbB) : buttonPromptStyle();
+    const int style = kb ? (s_padCaps ? kStyleKbB : input::kbmLayout() == 1 ? kStyleKbA : kStyleKbB) : buttonPromptStyle();
     if (want == s_want && style == s_style && !keysChanged) return;
     s_want = want;
     s_style = style;
@@ -752,7 +784,7 @@ void promptTextUpdate() {
     static int lines = 0;
     if (lines++ < 60)
         logf("gfx", "prompts: %s", !want                ? "the game's own"
-                                   : style >= kStyleKbA ? ("the keyboard's keys: " + keys).c_str()
+                                   : style >= kStyleKbA ? ((s_padCaps ? "the controller's own buttons: " : "the keyboard's keys: ") + keys).c_str()
                                    : style < 0          ? "Start alone; the call's as the game's"
                                    : style == 1         ? "Start alone; the call's and the torture's with PlayStation's buttons"
                                                         : "Start alone; the call's and the torture's with Xbox's buttons");

@@ -149,7 +149,7 @@ std::string s_modifierKey;  // the combinations the modifiers were computed for
 void refreshModifiers() {
     const auto set = aurora::pad::binding_set(0);
     const settings::Settings& st = settings::get();
-    std::string key = std::to_string(st.buttonLayout) + "/" + std::to_string(st.lowerWeapon) + ";";
+    std::string key = std::to_string(input::padActionButtons()) + "/" + std::to_string(st.lowerWeapon) + ";";
     for (int a = 0; a < settings::HkCount; a++) key += combo(a, 0).size() > 1 ? setting(a, true) + ";" : ";";
     if (set.get() == s_bindingsSeen && key == s_modifierKey) return;
     s_bindingsSeen = set.get();
@@ -169,13 +169,12 @@ void refreshModifiers() {
         }
     }
     // Buttons the port gives a game action of its own (input.cpp) play something too, whatever
-    // Aurora binds: the MGS2 layout's face buttons, Start, RB and LB (LB moves Snake with the weapon
-    // up: issue #48, where muting the game while LB was held let go of the weapon and fired it) and
-    // the lower-weapon stick clicks
-    if (st.buttonLayout == 0)
-        for (int x : {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
-                      SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER})
-            bound.push_back(x);
+    // Aurora binds: the MGS2 layout's actions' buttons (by default the face buttons, Start, RB and LB -
+    // LB moves Snake with the weapon up: issue #48, where muting the game while LB was held let go of
+    // the weapon and fired it) and the lower-weapon stick clicks
+    const u32 actions = input::padActionButtons();
+    for (int x = 0; x < SDL_GAMEPAD_BUTTON_COUNT; x++)
+        if (actions & (1u << x)) bound.push_back(x);
     if (st.lowerWeapon & 1) bound.push_back(SDL_GAMEPAD_BUTTON_LEFT_STICK);
     if (st.lowerWeapon & 2) bound.push_back(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
     s_modifiers.clear();

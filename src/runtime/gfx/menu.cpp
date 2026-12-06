@@ -272,6 +272,7 @@ bool s_usingPad = false; // the last input came from a controller (button hints)
 SDL_GamepadType s_padType = SDL_GAMEPAD_TYPE_UNKNOWN;
 bool s_padPsPressed = false;
 const char* padName(const char* xbox, const char* ps) { return input::isPlayStation(s_padType) ? ps : xbox; }
+std::string padButtonLabel(int b);  // (below: padName's)
 const char* padBackName(bool upper = true) {  // the Back button's name on the controller
     return s_padType == SDL_GAMEPAD_TYPE_PS5 ? (upper ? "CREATE" : "Create")
          : s_padType == SDL_GAMEPAD_TYPE_PS4 ? (upper ? "SHARE" : "Share")
@@ -279,6 +280,36 @@ const char* padBackName(bool upper = true) {  // the Back button's name on the c
                                              : (upper ? "BACK" : "Back");
 }
 const char* padStartName() { return padName("START", s_padType == SDL_GAMEPAD_TYPE_PS3 ? "START" : "OPTIONS"); }
+std::string padButtonLabel(int b) {
+    switch (b) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return padName("A", "CROSS");
+    case SDL_GAMEPAD_BUTTON_EAST: return padName("B", "CIRCLE");
+    case SDL_GAMEPAD_BUTTON_WEST: return padName("X", "SQUARE");
+    case SDL_GAMEPAD_BUTTON_NORTH: return padName("Y", "TRIANGLE");
+    case SDL_GAMEPAD_BUTTON_BACK: return padBackName();
+    case SDL_GAMEPAD_BUTTON_GUIDE: return padName("GUIDE", "PS");
+    case SDL_GAMEPAD_BUTTON_START: return padStartName();
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "L3";
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "R3";
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return padName("LB", "L1");
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return padName("RB", "R1");
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return "D-PAD UP";
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "D-PAD DOWN";
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "D-PAD LEFT";
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "D-PAD RIGHT";
+    case SDL_GAMEPAD_BUTTON_MISC1: return padName("SHARE", "MIC");
+    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return "P1";
+    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return "P3";
+    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return "P2";
+    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return "P4";
+    case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "TOUCHPAD";
+    default: {
+        std::string n = SDL_GetGamepadStringForButton(SDL_GamepadButton(b)) ? SDL_GetGamepadStringForButton(SDL_GamepadButton(b)) : "?";
+        for (char& c : n) c = char(toupper(static_cast<unsigned char>(c)));
+        return n;
+    }
+    }
+}
 // this frame's press is a new one, not the repeat of a held direction: ON / OFF switches take
 // only these (a held d-pad / stick / arrow key repeats every 0.09 s, and on a switch row it
 // flipped the setting back and forth - the user's log: fast_disc 22 times in 1.4 s)
@@ -600,6 +631,56 @@ bool finishKbmCapture() {
     return got != INT_MIN;
 }
 
+// the controller's actions in the MGS2 layout (input.cpp; issue #46): a button each, read from port 1's
+// controller while the row listens (not Aurora's capture, which also ends on a stick or trigger past
+// half - a virtual pad's resting triggers - and a button pressed before it listened again was lost);
+// any button binds (View and Menu included: they are the codec's and the pause's), buttons already
+// down when it starts count once let go; Esc, F1, a click or 8 s with none cancels
+int s_padCaptureRow = -1, s_padPending = -1;
+u32 s_padCaptureHeld = 0;  // buttons down when the row started listening (not taken until let go)
+u64 s_padCaptureTb = 0;
+
+u32 padButtonsDown() {  // (every controller's, as the hotkeys read them)
+    input::JoystickAccess joy;
+    if (!joy) return ~0u;  // (a device scan: try again next frame)
+    u32 m = 0;
+    int n = 0;
+    if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
+        for (int i = 0; i < n; i++)
+            if (SDL_Gamepad* g = SDL_GetGamepadFromID(ids[i]))
+                for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++)
+                    if (SDL_GetGamepadButton(g, SDL_GamepadButton(b))) m |= 1u << b;
+        SDL_free(ids);
+    }
+    return m;
+}
+
+void startPadCapture(int action) {
+    s_padCaptureRow = action;
+    s_padCaptureHeld = padButtonsDown();
+    if (s_padCaptureHeld == ~0u) s_padCaptureHeld = 0;
+    s_padCaptureTb = tbNow();
+}
+
+bool finishPadCapture() {
+    if (s_padCaptureRow < 0) return false;
+    int got = -1;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_F1) || ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+        ImGui::IsMouseClicked(ImGuiMouseButton_Right) || tbNow() - s_padCaptureTb > 8 * kTbClock) {
+        got = INT_MIN;
+    } else if (const u32 down = padButtonsDown(); down != ~0u) {
+        s_padCaptureHeld &= down;  // (let go: may count from now on)
+        const u32 fresh = down & ~s_padCaptureHeld;
+        for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT && got < 0; b++)
+            if (fresh & (1u << b)) got = b;
+    }
+    if (got == -1) return false;
+    if (got != INT_MIN) input::padBind(s_padCaptureRow, got);
+    s_padCaptureRow = -1;
+    s_navBackTb = tbNow() + kTbClock / 2;  // (its release is no menu press)
+    return got != INT_MIN;
+}
+
 // hotkey rows (hotkeys.cpp captures a combination: held together, then let go)
 int s_pendingHotkey = -1;  // chosen with A / Enter: the capture starts once that is released
 bool s_hotkeyWasCapturing = false;
@@ -608,12 +689,14 @@ void cancelCapture() {
     if (s_captureRow >= 0 || s_kbmCaptureRow >= 0) aurora::binding::cancel_capture();
     s_captureRow = s_pendingCapture = -1;
     s_kbmCaptureRow = s_kbmPending = -1;
+    s_padCaptureRow = s_padPending = -1;
     s_pendingHotkey = -1;
     hotkeys::captureCancel();
 }
 
 bool rebindingNow() {
     return s_captureRow >= 0 || s_pendingCapture >= 0 || s_kbmCaptureRow >= 0 || s_kbmPending >= 0 || s_pendingHotkey >= 0 ||
+           s_padCaptureRow >= 0 || s_padPending >= 0 ||
            hotkeys::capturing() ||
            (s_navBackTb && tbNow() < s_navBackTb);
 }
@@ -3017,6 +3100,11 @@ void pageControls() {
     const auto rows = controlRows();
     finishCapture(rows);
     if (finishKbmCapture()) s_changed = true;
+    if (finishPadCapture()) s_changed = true;
+    if (s_padPending >= 0 && !acceptHeld() && !(SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK)) {
+        startPadCapture(s_padPending);
+        s_padPending = -1;
+    }
     if (s_pendingCapture >= 0 && !acceptHeld()) {
         startCapture(s_pendingCapture);
         s_pendingCapture = -1;
@@ -3044,7 +3132,8 @@ void pageControls() {
                                   "B punches, X uses the weapon (with LB held too Snake moves with it aimed), Y is the "
                                   "action button, RB first person view, LT / RT items / weapons, Menu pauses, a tap of View opens the codec (Back + Start opens this "
                                   "menu), and Menu closes the pause screen and the codec; in menus A confirms and B "
-                                  "cancels. GameCube: the GameCube buttons as bound below.");
+                                  "cancels. Each action's button can be changed below (on the controller's page). "
+                                  "GameCube: the GameCube buttons as bound below.");
         static const char* const kNames[] = {"MGS2", "GAMECUBE"};
         const int cur = std::clamp(st.buttonLayout, 0, 1);
         const int next = choiceStep(cur, 2, selector("layout", kNames[cur], cur > 0, cur < 1, sel), sel);
@@ -3346,17 +3435,68 @@ void pageControls() {
             input::kbmResetBindings(), s_changed = true;
         return;
     }
-    heading("GAMECUBE CONTROLLER");
+    // the controller in the MGS2 layout: a row per action (its A, B, X, Y, Z and Start rows below are
+    // the layout's, so they are left out there)
+    const bool mgs2Pad = s_padDevice && settings::get().buttonLayout == 0;
+    if (mgs2Pad) {
+        heading("CONTROLLER: MGS2 LAYOUT");
+        for (int i = 0; i < settings::kPadActionCount; i++) {
+            ImGui::PushID(2000 + i);
+            const bool capturing = s_padCaptureRow == i || s_padPending == i;
+            std::string text;
+            if (capturing) {
+                text = "PRESS A BUTTON...";
+            } else {
+                for (int b : input::padButtons(i)) text += (text.empty() ? "" : " / ") + padButtonLabel(b);
+                if (text.empty()) text = "-";
+            }
+            const bool own = !settings::get().padBinds[size_t(i)].empty();
+            const bool idle = !rebindingNow();
+            const std::string help = std::string("Press ") + padName("A", "Cross") +
+                                     " (or click), then the button for it - any button, the sticks and triggers aside. A "
+                                     "button bound here leaves the action that had it. " + padName("X", "Square") +
+                                     " or a right-click: nothing. Esc cancels.";
+            const bool pressed = buttonRow(input::padActionLabel(i), text.c_str(), help.c_str(),
+                                           capturing ? kGold : own ? kAmber : kText);
+            const bool sel = s_rowSel[s_section] == s_row - 1;
+            if (pressed && idle) s_padPending = i;  // listens once the click / A is let go
+            if (idle && (ImGui::IsItemClicked(ImGuiMouseButton_Right) || (sel && s_in.clear))) {
+                input::padBind(i, -1);
+                s_changed = true;
+            }
+            ImGui::PopID();
+        }
+        infoRow("Items / weapons", padName("LT / RT", "L2 / R2"),
+                "The triggers: a tap switches the item / weapon, holding opens the window (Quick change on taps "
+                "above); against a wall they peek around its corner. The trigger rows below bind them.",
+                kText);
+        infoRow("Lower the weapon", settings::get().lowerWeapon == 0 ? std::string("OFF") : std::string("STICK CLICK"),
+                "Lower weapon above.", kText);
+        infoRow("Menus: confirm / cancel", padName("A / B", "CROSS / CIRCLE"),
+                "In menus, the title and the codec the face buttons confirm and cancel by position, whatever the "
+                "actions above use.",
+                kText);
+        if (input::padCustomized() && buttonRow("Reset buttons", "MGS2 LAYOUT'S",
+                                                "Back to the Master Collection layout's own buttons."))
+            input::padResetBindings(), s_changed = true;
+    }
+    heading(mgs2Pad ? "GAMECUBE CONTROLLER: STICKS, D-PAD, TRIGGERS" : "GAMECUBE CONTROLLER");
+    // what each GameCube button does in play (the GameCube layout and the keyboard's GameCube keys)
+    static const char* const kRowActions[] = {"WEAPON", "PUNCH", "CRAWL", "ACTION", "FIRST PERSON", "+ B PAUSE, + A CODEC",
+                                              "ITEMS", "WEAPONS"};
     for (int i = 0; i < int(rows.size()); i++) {
         const ControlRow& row = rows[size_t(i)];
+        if (mgs2Pad && i < 6) continue;  // (A, B, X, Y, Z, Start: the actions above)
         ImGui::PushID(i);
+        const std::string rowName = i < int(std::size(kRowActions)) ? std::string(row.name) + "  (" + kRowActions[i] + ")"
+                                                                       : std::string(row.name);
         const bool capturing = s_captureRow == i || s_pendingCapture == i;
         const std::string text = capturing ? std::string("PRESS A KEY OR BUTTON...") : bindingText(row);
         const bool idle = s_captureRow < 0 && s_pendingCapture < 0 && s_pendingHotkey < 0 && !hotkeys::capturing();
         const std::string help = std::string("Press ") + padName("A", "Cross") +
                                  " / Enter (or click), then the new key or button. " + padName("X", "Square") +
                                  " / Delete or a right-click clears it. " + padBackName(false) + " / Esc cancels.";
-        const bool pressed = buttonRow(row.name, text.c_str(), help.c_str(), capturing ? kGold : kText);
+        const bool pressed = buttonRow(rowName.c_str(), text.c_str(), help.c_str(), capturing ? kGold : kText);
         const bool sel = s_rowSel[s_section] == s_row - 1;
         if (pressed && idle) s_pendingCapture = i;  // listens once the click / A / Enter is released
         if (idle && (ImGui::IsItemClicked(ImGuiMouseButton_Right) || (sel && s_in.clear))) clearRow(row);
@@ -3706,6 +3846,56 @@ void bindSelfTest() {
     }
 }
 
+// R2_MENU_PADBIND_TEST=1 (with R2_MENU=1 R2_MENU_SECTION=3 R2_MENU_PAD=1 R2_BG_PADS=1, automated runs): a virtual
+// gamepad as port 1's controller; at 2 s the MGS2 layout's Weapon row listens (as after A on it), at
+// 2.5 s LB goes down: Weapon takes LB and "Move with the weapon up" loses it; the log says so
+void padBindSelfTest() {
+    static const bool on = envFlag("R2_MENU_PADBIND_TEST") && automatedRun();
+    if (!on) return;
+    static SDL_Joystick* joy = nullptr;
+    static const u64 t0 = tbNow();
+    static int stage = 0;
+    if (!joy && stage == 0) {
+        SDL_VirtualJoystickDesc desc;
+        SDL_INIT_INTERFACE(&desc);
+        desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+        desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+        desc.name = "Twin Snakes Recomp bind test pad";
+        const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+        joy = id ? SDL_OpenJoystick(id) : nullptr;
+        logf("menu", "padbind test: virtual gamepad %s", joy ? "attached" : SDL_GetError());
+        stage = joy ? 1 : 9;
+        return;
+    }
+    const double t = double(tbNow() - t0) / double(kTbClock);
+    static double stageAt = 0.0;  // (each step a while after the last: the first calls come late, at boot)
+    const auto binds = [] {
+        std::string s;
+        for (int i = 0; i < settings::kPadActionCount; i++)
+            s += std::string(settings::kPadActionKeys[i]) + "=" + (settings::get().padBinds[size_t(i)].empty() ? "-" : settings::get().padBinds[size_t(i)]) + " ";
+        return s;
+    };
+    if (stage == 1 && t >= 2.0) {
+        s_padPending = settings::PadWeapon;
+        logf("menu", "padbind test: Weapon row asked to listen; %s", binds().c_str());
+        stage = 2, stageAt = t;
+    } else if (stage == 2 && s_padCaptureRow == settings::PadWeapon && t >= stageAt + 0.3) {
+        logf("menu", "padbind test: capturing row %d; LB down", s_padCaptureRow);
+        SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, true);
+        stage = 3, stageAt = t;
+    } else if (stage == 3 && t >= stageAt + 1.0) {
+        SDL_SetJoystickVirtualButton(joy, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, false);
+        stage = 4, stageAt = t;
+    } else if (stage == 4 && t >= stageAt + 0.5) {
+        logf("menu", "padbind test: capturing row %d; %s", s_padCaptureRow, binds().c_str());
+        // (down to the controller's rows, for a screenshot: R2_MENU_PADBIND_ROW)
+        s_rowSel[s_section] = getenv("R2_MENU_PADBIND_ROW") ? atoi(getenv("R2_MENU_PADBIND_ROW")) : 46;
+        s_scrollToSel = true;
+        stage = 5;
+    }
+}
+
 // R2_MENU_PAD_TEST=1 (with R2_MENU=1, automated runs): an SDL virtual gamepad - the same path
 // as a real controller - switches tabs, moves, changes the volume, toggles, then closes the
 // menu with B; the log shows where each step got to.
@@ -4003,9 +4193,12 @@ void menuEvent(const void* p) {
         const bool toggle = s_backDown && !s_backChord && (!automatedRun() || getenv("R2_HOTKEY_TEST"));
         s_backDown = false;
         // the MGS2 button layout in play: View is the codec, as in Metal Gear Solid 2 (input.cpp)
-        if (toggle && !s_open && !s_launcher && settings::get().buttonLayout == 0 && gameInPlay()) {
+        if (toggle && !s_open && !s_launcher && input::padCodecOnView() && gameInPlay()) {
             logf("menu", "controller Back: the codec");
             input::codecPress();
+        } else if (toggle && !s_open && !s_launcher && (input::padActionButtons() & (1u << SDL_GAMEPAD_BUTTON_BACK)) &&
+                   gameInPlay()) {
+            // (View bound to another of the layout's actions: input.cpp plays it; Back + Start opens this menu)
         } else if (toggle) {
             logf("menu", "controller Back: %s", s_open ? "close" : "open");
             s_usingPad = true;
@@ -4273,6 +4466,7 @@ void menuDraw() {
     }
     if (s_open) bindSelfTest();
     padSelfTest();
+    padBindSelfTest();
 }
 
 }  // namespace rt::gfx

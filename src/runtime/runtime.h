@@ -201,6 +201,7 @@ bool firstPersonAim();                        // hle_game.cpp: in play, the view
 // a turn; positive yaw turns left, positive pitch looks down): raw mouse look
 void firstPersonTurn(float yaw, float pitch);
 bool gamePaused();                            // hle_game.cpp: the pause screen is up (HudWindowFlags 0x40000)
+bool snakeAgainstWall();                      // hle_game.cpp: in play, Snake is up against a wall (his actor's +0x220)
 // hle_game.cpp: in play, the item window is open (-1, at the left), the weapon window (1, right), 0 neither;
 // *opening: that window is still opening (the usual HUD drawn with it)
 int hudWindowSide(bool* opening = nullptr);
@@ -288,6 +289,16 @@ std::string kbmInputLabel(int code);  // for the menu ("SPACE", "LEFT CLICK")
 void kbmBind(int action, int code);   // (0: nothing)
 void kbmResetBindings();
 bool kbmCustomized();
+// the controller's actions in the MGS2 layout (settings.h PadId; issue #46): their buttons (SDL button
+// numbers), the buttons bound to any action (a bit per SDL button; 0 in the GameCube layout), whether
+// the codec is on View (gfx/menu.cpp's tap of Back), binding one (a button leaves the other actions)
+const char* padActionLabel(int action);
+std::vector<int> padButtons(int action);
+u32 padActionButtons();
+bool padCodecOnView();
+void padBind(int action, int button);  // (-1: nothing)
+void padResetBindings();
+bool padCustomized();
 // Start held on port 1 for the game while on (hle_game.cpp: Skip intro logos skips the intro)
 void holdStartForGame(bool on);
 bool isPlayStation(int sdlGamepadType);  // an SDL_GamepadType of a PS3 / PS4 / PS5 controller
