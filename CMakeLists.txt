@@ -269,7 +269,18 @@ set(R2_RUNTIME_SOURCES
     src/runtime/discord.cpp
     src/runtime/ra_web_login.cpp
     src/runtime/http.cpp
-    src/runtime/update.cpp)
+    src/runtime/update.cpp
+    src/runtime/save_sync.cpp
+    src/runtime/recomp_saves_client.cpp
+    src/runtime/recomp_saves_sync.cpp)
+# The save sync's client (recomp_saves_client.cpp, copied unchanged from the recomp-saves project)
+# is C++17: as C++20 it does not compile with clang and libstdc++ (Linux)
+if(MSVC)
+    set(_r2_cxx17 /std:c++17)
+else()
+    set(_r2_cxx17 -std=c++17)
+endif()
+set_source_files_properties(src/runtime/recomp_saves_client.cpp PROPERTIES COMPILE_OPTIONS "${_r2_cxx17}")
 if(ANDROID)
     add_library(mgs_snakes SHARED ${R2_RUNTIME_SOURCES})
     set_target_properties(mgs_snakes PROPERTIES OUTPUT_NAME main)  # libmain.so, what SDLActivity loads

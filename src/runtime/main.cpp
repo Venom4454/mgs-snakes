@@ -72,6 +72,7 @@ static long gettid() {  // (macOS has no gettid: the thread's system-wide id)
 #include "sysinfo.h"
 #include "hw/musyx_dsp.h"
 #include "savestate.h"
+#include "save_sync.h"
 #include "table.h"
 #include "code_patch.h"
 #include "file_mods.h"
@@ -280,6 +281,7 @@ void rememberDisc(int number, const std::string& uri) {
 void quitToDesktop() {
     state::finishWrites();  // a save state still being written
     cardFlushNow();         // (written once a retrace: the last one's writes may be pending)
+    rt::savesync::finish();  // and up to the save server, if one is set up (a few seconds at most)
     quit(0);
 }
 
@@ -1503,6 +1505,7 @@ int main(int argc, char** argv) {
     rt::update::init();  // a newer release on GitHub? (setting check_updates; a worker thread)
     rt::discord::init();  // Discord Rich Presence (setting discord_presence; a worker thread)
     rt::cpuspeed::init();  // SteamOS: full CPU speed while the game runs (setting full_cpu_speed)
+    rt::savesync::init();  // save sync with a recomp-saves server (only with save_server.json; a worker thread)
     viSetRate(settings::appliedFps(settings::get().fps));
     profilerStart();
     diagStart();  // stall reports and perf lines in the log (profiler.cpp)
@@ -1589,6 +1592,7 @@ int main(int argc, char** argv) {
         restartGame();
     }
     audio::init();
+    savesync::beforeBoot();  // a card the save server sent is in place before hwInit mounts it
     hwInit();
     c.msr = 0x2032;  // FP, IR, DR, RI; interrupts off until the OS enables them
     // the codes once before the game starts, as a Gecko loader applies them on the console (some
