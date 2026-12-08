@@ -40,6 +40,7 @@
 #include "card_image.h"
 #include "mods.h"
 #include "runtime.h"
+#include "save_sync.h"
 #include "settings.h"
 
 namespace rt::mods {
@@ -514,6 +515,7 @@ bool importSave(const DolphinSave& save, std::string& message) {
         message = "Could not replace " + str(path) + ": " + ec.message();
         return false;
     }
+    if (savesync::covers(str(path))) savesync::cardReplaced();  // (it goes up to the save server)
     const auto fi = card::info(save.gci.data());
     message = "Imported " + fi.fileName + " (saved " + save.when + ") from " + save.where + " (" + save.path + ") into " +
               str(path) + ".";

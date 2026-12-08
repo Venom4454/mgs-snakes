@@ -67,6 +67,8 @@
 #include "../update.h"
 #include "../gyro.h"
 #include "../runtime.h"
+#include "../recomp_saves_sync.h"
+#include "../save_sync.h"
 #include "../savestate.h"
 #include "../cheat_list.h"
 #include "../settings.h"
@@ -1304,6 +1306,66 @@ void updatePoll() {
     }
 }
 
+// --- save sync (save_sync.cpp, the shared recomp-saves engine): shown only when save_server.json
+// set it up ---------------------------------------------------------------------------------------
+bool s_confirmKeepLocal = false, s_confirmUseServer = false;
+
+// a paragraph across the page
+void wrappedText(const std::string& text, ImU32 col) {
+    ImGui::PushStyleColor(ImGuiCol_Text, vec(col));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+    ImGui::TextUnformatted(text.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+}
+
+void saveSyncSection() {
+    using P = recomp_saves::Phase;
+    const recomp_saves::SyncStatus st = recomp_saves::status();
+    if (st.phase == P::Off) return;
+    heading("SAVE SYNC");
+    switch (st.phase) {
+    case P::Conflict: {
+        wrappedText(st.text, kAmber);
+        infoRow("This device", st.localWhen.empty() ? std::string("its memory card") : "saved " + st.localWhen,
+                "The save on this device's memory card, and when it last changed.", kText);
+        std::string server = (st.serverDevice.empty() ? std::string("?") : st.serverDevice) + ", " + st.serverWhen;
+        if (!st.serverNote.empty()) server += ", " + st.serverNote;
+        infoRow("Server", server,
+                "The newest save on the save server: the device that uploaded it, when, and where Snake was when the "
+                "game saved it.",
+                kText);
+        if (confirmRow("Keep this device's save", "UPLOAD THIS ONE", "PRESS AGAIN: UPLOAD", s_confirmKeepLocal,
+                       "This device's memory card goes to the server, and the other devices get it at their next start. "
+                       "The server keeps the other save in its history."))
+            recomp_saves::keepLocal();
+        if (st.booted ? confirmRow("Use the server's save", "AT THE NEXT START", "PRESS AGAIN: NEXT START", s_confirmUseServer,
+                                   "The game has already read this device's memory card: the server's save replaces it "
+                                   "at the next start (quit and start Twin Snakes Recomp again). A copy of this device's "
+                                   "card goes to save-sync/backups first.")
+                      : confirmRow("Use the server's save", "DOWNLOAD IT", "PRESS AGAIN: DOWNLOAD", s_confirmUseServer,
+                                   "The server's save replaces this device's memory card before the game starts. A copy "
+                                   "of this device's card goes to save-sync/backups first."))
+            recomp_saves::useServer();
+        break;
+    }
+    case P::Offline:
+    case P::Failed:
+        wrappedText(st.text, kAmber);
+        if (recomp_saves::active() &&
+            buttonRow("Save server", "TRY AGAIN", "Asks the save server again now.", kAmber))
+            recomp_saves::retry();
+        break;
+    default:  // checking, up to date, uploading, downloading
+        wrappedText(st.text, st.phase == P::Synced ? kText : kHolo);
+        break;
+    }
+    if (!savesync::coversRunningRelease())
+        wrappedText("Save sync covers the USA release's memory card. This disc is another release: its card stays on "
+                    "this device.",
+                    kDim);
+}
+
 void setOpen(bool open);  // (below)
 
 void pageGame(settings::Settings& s) {
@@ -1341,6 +1403,7 @@ void pageGame(settings::Settings& s) {
             setOpen(false);
         }
     }
+    saveSyncSection();  // (the launcher: right after the update; in play: after QUICK)
     heading("GAME");
     if (s_launcher) {
         if (buttonRow("Start game", discReady() ? "LAUNCH" : "CHOOSE THE DISC FIRST",

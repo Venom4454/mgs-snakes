@@ -211,6 +211,7 @@ void setGameAspect(double aspect);  // hle_game.cpp: the game's camera aspect (w
 bool viLocateCopy(u32 dest, u32 strideBytes, u32& line, u32& lines);
 // hw.cpp: memory card images (the save importer, dolphin_import.cpp)
 std::string cardImagePath(int slot);                       // the image file of slot A
+std::string cardImagePathFor(const std::string& gameId);   // a release's card image (R2_CARD_A not applied)
 bool cardCurrentImage(int slot, std::vector<u8>& out);     // the inserted card (false: none yet)
 void cardDetach(int slot);  // the file was replaced: keep the game's later writes in memory only
 void cardFlushNow();        // card writes not yet in the image file go there now (before quitting)

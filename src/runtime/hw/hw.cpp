@@ -18,6 +18,7 @@
 #include "../code_patch.h"
 #include "../mods.h"
 #include "../achievements.h"
+#include "../save_sync.h"
 #include "../runtime.h"
 #include "../settings.h"
 #include "gx_fifo.h"
@@ -678,6 +679,7 @@ struct MemCard {
     u32 dirtyLo = ~0u, dirtyHi = 0;
     FILE* file = nullptr;  // the image, open for the whole session
     bool detached = false;  // a save was imported into the file: the game's writes stay in memory
+    bool synced = false;    // the save sync's card (save_sync.cpp): it reads the file between writes
 } s_card[2];
 constexpr u32 kCardLatency = 4;  // dummy bytes between a read command and its data
 
@@ -694,9 +696,12 @@ void cardMarkDirty(MemCard& m, u32 lo, u32 hi) {
 void cardFlush(MemCard& m) {
     if (m.dirtyLo >= m.dirtyHi || m.path.empty() || m.detached) return;
     if (!m.file) m.file = fopen(m.path.c_str(), "r+b");
-    if (m.file && fseek(m.file, long(m.dirtyLo), SEEK_SET) == 0 &&
-        fwrite(m.data.data() + m.dirtyLo, 1, m.dirtyHi - m.dirtyLo, m.file) == m.dirtyHi - m.dirtyLo &&
-        fflush(m.file) == 0) {
+    if (m.synced) savesync::cardWriteBegin();  // (the save sync reads the file only between writes)
+    const bool written = m.file && fseek(m.file, long(m.dirtyLo), SEEK_SET) == 0 &&
+                         fwrite(m.data.data() + m.dirtyLo, 1, m.dirtyHi - m.dirtyLo, m.file) == m.dirtyHi - m.dirtyLo &&
+                         fflush(m.file) == 0;
+    if (m.synced) savesync::cardWriteEnd();
+    if (written) {
         m.dirtyLo = ~0u;
         m.dirtyHi = 0;
     } else {
@@ -743,6 +748,7 @@ void cardInit(int slot, const std::string& path) {
     }
     m.present = true;
     m.file = fopen(path.c_str(), "r+b");
+    m.synced = slot == 0 && savesync::covers(path);
     static const bool atExit = [] { return std::atexit(cardFlushAll) == 0; }();
     (void)atExit;
 }
@@ -759,8 +765,12 @@ std::string cardImagePath(int slot) {
     if (slot != 0) return {};
     const char* env = getenv("R2_CARD_A");
     if (env && *env) return env;
+    return cardImagePathFor(currentGameId());
+}
+
+std::string cardImagePathFor(const std::string& gameId) {
     // one card per release (GGSEA4_A.raw, GGSPA4_A.raw, GGSJA4_A.raw): their saves are their own
-    const std::string card = currentGameId() + "_A.raw";
+    const std::string card = gameId + "_A.raw";
     // a data folder given (--data, RecompLauncher's {data}): its saves folder, whatever the platform
     if (mods::dataDirGiven()) {
 #ifdef _WIN32
