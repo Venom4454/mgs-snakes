@@ -751,6 +751,7 @@ void prepareTextures() {
         {  // prompts baked into textures (button_icons.cpp, prompt_text.cpp; they only look at a few sizes)
             const u32 bytes0 = textureBytes(fmt, w, h, 1);
             buttonIconsNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0);
+            gameTextNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0);  // (game_text.cpp)
             if ((fmt == 8 && w == 222 && h == 14) || (fmt == 9 && w == 224 && h == 12)) {
                 const auto it = s_tlutLoads.find(tlutReg & 0x3FF);
                 if (it != s_tlutLoads.end())

@@ -11,17 +11,34 @@
 // with "\n" between lines and no index to them, so they cannot grow where they are: a text that names
 // a GameCube button is given to TextLayout as a rewritten copy in memory the port keeps for it (16 KB
 // below arena high, main.cpp), its lines wrapped again where a name made them longer.
+//
+// PlayStation buttons are their symbols (cross, circle, square, triangle): drawn into the game's own
+// font, in the bitmap space of characters no English text uses ({ | } ~ [ \ ] ^ _ `; codes ^ _ ` ~), so
+// "Press [square] to use." is no longer than the original and fits its panel. The font (FontGlyphTable,
+// FontBitmaps): one u32 per character from 32 - y offset << 26 | (width - 1) << 20 | bitmap offset -
+// and bitmaps of 24 rows x width, 2 bits a pixel, packed (the game's own glyph drawing, 7F020EE0..).
+//
+// The item window shows a text as a 384x192 I4 picture the game draws from the font. A texture pack
+// (Dolphin's GGSEA4) replaces each original text's picture with an HD one; a rewritten text is a new
+// picture the pack does not have. With a pack loaded, such a picture gets an HD version made here
+// (noteTexture: 4x - Scale2x twice and a soft threshold, not an AI upscale; registered like a pack's).
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #include <aurora/pad.hpp>
+#include <dolphin/gx/GXEnum.h>
+#include <dolphin/gx/GXStruct.h>
+#include <aurora/texture.hpp>
 #include <SDL3/SDL_gamepad.h>
+#include <xxhash.h>
 
 #include "ctx.h"
+#include "mods.h"
 #include "runtime.h"
 #include "settings.h"
 
@@ -35,6 +52,120 @@ struct Name {
     std::string first, second;  // "Square" + "Button", "F" + "Key", "Left" + "Click", "LT" + ""
 };
 
+// --- the PlayStation symbols in the game's font -------------------------------------------------
+// cross, circle, square, triangle: characters no English text uses ({ | } are the game's ruby markup -
+// "{text|reading}" - and take what stands between them away)
+constexpr char kSymbolCode[4] = {'^', '_', '`', '~'};
+constexpr int kSymbolW = 20;  // columns (the advance too): 120 bytes each
+constexpr u32 kSymbolBytes = 24 * kSymbolW / 4;
+
+// A symbol as a glyph bitmap: an outline 2 pixels thick in a 15x15 box at columns 3-17, rows 5-19
+// (the capitals' height: rows 3-20), 4x4 samples a pixel.
+std::vector<u8> symbolBitmap(int which) {
+    const auto segDist = [](float px, float py, float ax, float ay, float bx, float by) {
+        const float dx = bx - ax, dy = by - ay;
+        const float t = std::clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy), 0.f, 1.f);
+        const float qx = ax + t * dx - px, qy = ay + t * dy - py;
+        return std::sqrt(qx * qx + qy * qy);
+    };
+    const auto inside = [&](float x, float y) {
+        switch (which) {
+        case 0:  // cross
+            return segDist(x, y, 3.2f, 4.6f, 17.3f, 19.6f) <= 1.2f || segDist(x, y, 17.3f, 4.6f, 3.2f, 19.6f) <= 1.2f;
+        case 1: {  // circle
+            const float d = std::sqrt((x - 10.25f) * (x - 10.25f) + (y - 12.1f) * (y - 12.1f));
+            return std::fabs(d - 7.5f) <= 1.15f;
+        }
+        case 2:  // square
+            return x >= 2.8f && x <= 17.7f && y >= 4.6f && y <= 19.6f && !(x > 5.1f && x < 15.4f && y > 6.9f && y < 17.3f);
+        default:  // triangle, its point up
+            return segDist(x, y, 10.25f, 4.2f, 2.6f, 19.2f) <= 1.15f || segDist(x, y, 10.25f, 4.2f, 17.9f, 19.2f) <= 1.15f ||
+                   segDist(x, y, 2.6f, 19.2f, 17.9f, 19.2f) <= 1.15f;
+        }
+    };
+    std::vector<u8> out(kSymbolBytes, 0);
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < kSymbolW; x++) {
+            int n = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++) n += inside(float(x) + (float(sx) + 0.5f) / 4.f, float(y) + (float(sy) + 0.5f) / 4.f);
+            const u32 v = u32(std::lround(float(n) / 16.f * 3.f));
+            const u32 i = u32(y * kSymbolW + x);  // (the pixel stream: 4 a byte, the first in the top bits)
+            out[i / 4] |= u8(v << (6 - 2 * (i % 4)));
+        }
+    return out;
+}
+
+struct Font {
+    u32 table = 0, base = 0;
+    u32 entry(int code) const { return rd32(table + 4 * u32(code - 32)); }
+};
+
+Font font() {
+    static const u32 tableSym = gameSym("FontGlyphTable"), baseSym = gameSym("FontBitmaps");
+    Font f;
+    if (!tableSym || !baseSym) return f;
+    const u32 t = rd32(tableSym), b = rd32(baseSym);
+    if (t >= 0x80000000u && t < 0x81800000u && b >= 0x80000000u && b < 0x81800000u) f = {t, b};
+    return f;
+}
+
+// A run of glyphs whose bitmaps follow each other: its first offset and size (0: not one run)
+u32 runBytes(const Font& f, const char* codes, u32& start) {
+    u32 at = 0, total = 0;
+    for (const char* c = codes; *c; c++) {
+        const u32 e = f.entry(*c), off = e & 0xFFFFF, bytes = 6 * (((e >> 20) & 63) + 1);
+        if (c == codes) start = at = off;
+        if (off != at) return 0;
+        at += bytes;
+        total += bytes;
+    }
+    return total;
+}
+
+// The symbols in the font (again: a stage load may bring the font back). False: names in words.
+bool symbolsReady() {
+    static int failed = 0;
+    const Font f = font();
+    if (!f.table) return false;
+    static u32 entries[4] = {}, table = 0;
+    if (table == f.table) {
+        bool same = true;
+        for (int i = 0; i < 4; i++) same &= f.entry(kSymbolCode[i]) == entries[i];
+        if (same) return true;
+    }
+    // the bitmap space: { | } ~ and [ \ ] ^ _ ` (each run holds two symbols)
+    u32 run1 = 0, run2 = 0;
+    const u32 bytes1 = runBytes(f, "{|}~", run1), bytes2 = runBytes(f, "[\\]^_`", run2);
+    if (bytes1 < 2 * kSymbolBytes || bytes2 < 2 * kSymbolBytes) {
+        if (failed++ == 0) logf("text", "the font's { | } ~ [ \\ ] ^ _ ` are not where expected: PlayStation buttons named in words");
+        return false;
+    }
+    const u32 offs[4] = {run1, run1 + kSymbolBytes, run2, run2 + kSymbolBytes};
+    for (int i = 0; i < 4; i++) {
+        u8* p = physPtr((f.base + offs[i]) & 0x1FFFFFFF, kSymbolBytes);
+        u8* e = physPtr((f.table + 4 * u32(kSymbolCode[i] - 32)) & 0x1FFFFFFF, 4);
+        if (!p || !e) return false;
+        const std::vector<u8> bmp = symbolBitmap(i);
+        memcpy(p, bmp.data(), kSymbolBytes);
+        entries[i] = u32(kSymbolW - 1) << 20 | offs[i];
+        wr32(f.table + 4 * u32(kSymbolCode[i] - 32), entries[i]);
+    }
+    table = f.table;
+    static int lines = 0;
+    if (lines++ < 3) logf("text", "PlayStation button symbols drawn into the game's font (codes ^ _ ` ~)");
+    return true;
+}
+
+// A line's width in the game's font (pixels; 0 without the font)
+u32 lineWidth(const Font& f, const std::string& line) {
+    if (!f.table) return 0;
+    u32 w = 0;
+    for (unsigned char ch : line)
+        if (ch >= 32 && ch < 127) w += ((f.entry(ch) >> 20) & 63) + 1;
+    return w;
+}
+
 // a controller button by its SDL number, in the controller's own words
 Name padName(int b, bool ps) {
     static const char* const kXbox[] = {"A", "B", "X", "Y", "View", "Guide", "Menu", "L3", "R3", "LB", "RB",
@@ -42,6 +173,7 @@ Name padName(int b, bool ps) {
     static const char* const kPs[] = {"Cross", "Circle", "Square", "Triangle", "Create", "PS", "Options", "L3", "R3", "L1", "R1",
                                       "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right"};
     if (b < 0 || b >= int(std::size(kXbox))) return {};
+    if (ps && b <= 3 && symbolsReady()) return {std::string(1, kSymbolCode[b]), ""};  // (the symbol alone)
     const char* n = ps ? kPs[b] : kXbox[b];
     // face buttons and the two in the middle are "... Button", the rest go by their names alone
     return {n, b <= 6 ? "Button" : ""};
@@ -181,9 +313,12 @@ bool rewrite(const std::string& in, std::string& out) {
         out += in[i++];
     }
     if (!changed || out == in) return false;
-    // lines made longer than the text's longest (or the panel's ~32 characters) push their last words
-    // onto the next line
-    const size_t limit = std::max<size_t>(longest, 32);
+    // lines made wider than the picture's 384 pixels (measured in the game's font; without it, longer
+    // than the text's longest line) push their last words onto the next line
+    const Font f = font();
+    const auto tooLong = [&](const std::string& line) {
+        return f.table ? lineWidth(f, line) > 376 : line.size() > std::max<size_t>(longest, 30);
+    };
     std::vector<std::string> lines;
     for (size_t at = 0, from = 0; at <= out.size(); at++)
         if (at == out.size() || out[at] == '\n') {
@@ -191,8 +326,12 @@ bool rewrite(const std::string& in, std::string& out) {
             from = at + 1;
         }
     for (size_t l = 0; l < lines.size(); l++) {
-        if (lines[l].size() <= limit) continue;
-        size_t cut = lines[l].rfind(' ', limit);
+        if (!tooLong(lines[l])) continue;
+        size_t cut = lines[l].size();
+        while (cut != std::string::npos && cut > 0) {  // (the last space that leaves a line short enough)
+            cut = lines[l].rfind(' ', cut - 1);
+            if (cut != std::string::npos && !tooLong(lines[l].substr(0, cut))) break;
+        }
         if (cut == std::string::npos || cut == 0) continue;  // (one long word: left as it is)
         const std::string rest = lines[l].substr(cut + 1);
         lines[l].resize(cut);
@@ -228,7 +367,118 @@ u32 copyFor(u32 from, const std::string& original, const std::string& rewritten)
     return at;
 }
 
+// --- HD versions of the help pictures the pack does not have ------------------------------------
+struct HdText {
+    u64 hash = 0;
+    std::vector<u8> rgba;  // (kept while registered)
+    aurora::texture::ReplacementRegistration reg;
+};
+std::vector<HdText> s_hd;    // newest last, at most kHdKept
+std::vector<u64> s_packHas;  // pictures the pack answers (not looked up again)
+constexpr size_t kHdKept = 24;
+constexpr u32 kHdScale = 4;  // (the pack's: 1536x768)
+
+// I4 (8x8 tiles of 32 bytes, two pixels a byte, the left one in the top bits) to 0..1
+std::vector<float> decodeI4(const u8* src, u32 w, u32 h) {
+    std::vector<float> out(size_t(w) * h);
+    const u32 tilesX = w / 8;
+    for (u32 y = 0; y < h; y++)
+        for (u32 x = 0; x < w; x++) {
+            const u8 b = src[(size_t(y / 8) * tilesX + x / 8) * 32 + (y % 8) * 4 + (x % 8) / 2];
+            out[size_t(y) * w + x] = float(x % 2 ? b & 15 : b >> 4) / 15.f;
+        }
+    return out;
+}
+
+// Scale2x (EPX): a two-level picture twice as large, its 45-degree steps made straight lines
+std::vector<u8> scale2x(const std::vector<u8>& b, u32 w, u32 h) {
+    std::vector<u8> out(size_t(w) * h * 4);
+    const auto at = [&](int x, int y) { return b[size_t(std::clamp(y, 0, int(h) - 1)) * w + u32(std::clamp(x, 0, int(w) - 1))]; };
+    for (int y = 0; y < int(h); y++)
+        for (int x = 0; x < int(w); x++) {
+            const u8 e = at(x, y), up = at(x, y - 1), l = at(x - 1, y), r = at(x + 1, y), dn = at(x, y + 1);
+            u8* o = &out[size_t(y) * 2 * w * 2 + size_t(x) * 2];
+            o[0] = l == up && up != r && l != dn ? l : e;
+            o[1] = up == r && up != l && r != dn ? r : e;
+            o[w * 2] = l == dn && l != up && dn != r ? l : e;
+            o[w * 2 + 1] = dn == r && l != dn && up != r ? r : e;
+        }
+    return out;
+}
+
+// kHdScale (4) times larger, smooth like a vector font: the font is two-level, so its pixels are taken
+// on / off, Scale2x twice straightens its diagonals, and a little blur with a soft threshold gives
+// anti-aliased edges (tried against bicubic with a threshold, which kept the staircases). The picture is
+// I4: each pixel's intensity in all four channels, as the game uses it.
+std::vector<u8> upscale(const std::vector<float>& src, u32 w, u32 h) {
+    std::vector<u8> bin(size_t(w) * h);
+    for (size_t i = 0; i < bin.size(); i++) bin[i] = src[i] > 0.5f;
+    const std::vector<u8> x4 = scale2x(scale2x(bin, w, h), w * 2, h * 2);
+    const u32 W = w * kHdScale, H = h * kHdScale;
+    constexpr int kR = 4;  // a Gaussian of sigma 1.1 (4x pixels)
+    float k[2 * kR + 1], sum = 0.f;
+    for (int i = -kR; i <= kR; i++) sum += k[i + kR] = std::exp(-float(i * i) / (2.f * 1.1f * 1.1f));
+    for (float& v : k) v /= sum;
+    std::vector<float> tmp(size_t(W) * H);
+    for (u32 y = 0; y < H; y++)
+        for (u32 x = 0; x < W; x++) {
+            float v = 0.f;
+            for (int i = -kR; i <= kR; i++) v += k[i + kR] * float(x4[size_t(y) * W + u32(std::clamp(int(x) + i, 0, int(W) - 1))]);
+            tmp[size_t(y) * W + x] = v;
+        }
+    std::vector<u8> out(size_t(W) * H * 4);
+    for (u32 y = 0; y < H; y++)
+        for (u32 x = 0; x < W; x++) {
+            float v = 0.f;
+            for (int i = -kR; i <= kR; i++) v += k[i + kR] * tmp[size_t(std::clamp(int(y) + i, 0, int(H) - 1)) * W + x];
+            const float e = std::clamp((v - 0.35f) / 0.3f, 0.f, 1.f);
+            const u8 q = u8(std::lround(e * e * (3.f - 2.f * e) * 255.f));
+            u8* o = &out[(size_t(y) * W + x) * 4];
+            o[0] = o[1] = o[2] = o[3] = q;
+        }
+    return out;
+}
+
 }  // namespace
+
+// gfx/gx_bridge.cpp, for each texture bound: a help picture (384x192 I4) the loaded pack has no HD
+// version of - a text rewritten here, or one the pack misses - gets one
+void gameTextNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes) {
+    if (fmt != 0 || w != 384 || h != 192 || !data || bytes < w * h / 2) return;
+    if (!mods::loadedTextureCount() || mods::texturesHidden()) return;  // (only beside a pack's HD texts)
+    const u64 hash = XXH64(data, bytes, 0);
+    for (const HdText& e : s_hd)
+        if (e.hash == hash) return;
+    if (std::find(s_packHas.begin(), s_packHas.end(), hash) != s_packHas.end()) return;
+    const aurora::texture::TextureSourceKey key{.textureHash = hash, .width = w, .height = h, .format = 0};
+    if (aurora::texture::has_replacement(key)) {
+        if (s_packHas.size() >= 256) s_packHas.erase(s_packHas.begin());
+        s_packHas.push_back(hash);
+        return;
+    }
+    if (std::all_of(data, data + bytes, [](u8 b) { return b == 0; })) return;  // (an empty picture)
+    const u64 t0 = tbNow();
+    HdText t;
+    t.hash = hash;
+    t.rgba = upscale(decodeI4(data, w, h), w, h);
+    t.reg = aurora::texture::register_replacement(key,
+                                                  aurora::texture::RawTextureReplacement{.bytes = {t.rgba.data(), t.rgba.size()},
+                                                                                         .width = w * kHdScale,
+                                                                                         .height = h * kHdScale,
+                                                                                         .mipCount = 1,
+                                                                                         .gxFormat = GX_TF_RGBA8_PC,
+                                                                                         .label = "HD help text"},
+                                                  {.priority = 1000});
+    static int lines = 0;
+    if (lines++ < 10)
+        logf("text", "help picture %016llx: no HD version in the pack, made one (%ux%u, %.1f ms)", (unsigned long long)hash,
+             w * kHdScale, h * kHdScale, double(tbNow() - t0) * 1000.0 / double(kTbClock));
+    s_hd.push_back(std::move(t));
+    if (s_hd.size() > kHdKept) {
+        if (s_hd.front().reg.id) aurora::texture::unregister_replacement(s_hd.front().reg);
+        s_hd.erase(s_hd.begin());
+    }
+}
 
 void hle_TextLayout(Ctx& c) {
     static const GuestFn orig = lookupOrig(gameSym("TextLayout"));

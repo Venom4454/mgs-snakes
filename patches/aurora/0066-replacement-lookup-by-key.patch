@@ -1,0 +1,29 @@
+diff --git a/include/aurora/texture.hpp b/include/aurora/texture.hpp
+index cbe8ad2..3e269ad 100644
+--- a/include/aurora/texture.hpp
++++ b/include/aurora/texture.hpp
+@@ -100,6 +100,8 @@ void reload_replacement_directory(const std::filesystem::path& root, Replacement
+                                   ReplacementOptions options = {});
+ 
+ bool has_replacement(const GXTexObj* obj, const GXTlutObj* tlut = nullptr);
++/// Whether a replacement (a pack's file or a registered one) answers this source key.
++bool has_replacement(const TextureSourceKey& key);
+ 
+ // Prefetch (Dolphin's "Prefetch Custom Textures"): every registered file texture is read and
+ // parsed into memory on the texture workers, up to budgetBytes; a texture used for the first
+diff --git a/lib/gfx/texture_replacement.cpp b/lib/gfx/texture_replacement.cpp
+index 0d016c9..3c93a66 100644
+--- a/lib/gfx/texture_replacement.cpp
++++ b/lib/gfx/texture_replacement.cpp
+@@ -1805,6 +1805,11 @@ PrefetchStatus prefetch_status() {
+   };
+ }
+ 
++bool has_replacement(const TextureSourceKey& key) {
++  std::lock_guard lk(s_registryMutex);
++  return s_sourceEntryCount != 0 && find_source_replacement_key_locked(key).has_value();
++}
++
+ bool has_replacement(const GXTexObj* obj, const GXTlutObj* tlut) {
+   const auto* obj_ = reinterpret_cast<const GXTexObj_*>(obj);
+   if (tlut != nullptr) {
