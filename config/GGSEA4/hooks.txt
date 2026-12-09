@@ -78,3 +78,6 @@ hle     PADClampCircle
 
 # Raw mouse look: the first-person view's object and which yaw it follows, for the turn at the next frame's start (src/runtime/hle_game.cpp)
 hle     FirstPersonView
+
+# The game's English texts name the GameCube's buttons ("Press A Button to use"): with another controller or the keyboard and mouse they name the player's own (src/runtime/game_text.cpp, issue #60)
+hle     TextLayout

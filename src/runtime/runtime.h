@@ -46,6 +46,9 @@ bool memInit();
 inline bool isMem1(u32 a) { return (a >= 0x80000000u && a < 0x80000000u + kMem1Mapped) || (a >= 0xC0000000u && a < 0xC0000000u + kMem1Mapped); }
 // Physical address (as DMA engines see it) -> host pointer into MEM1, or nullptr.
 u8* physPtr(u32 phys, u32 len);
+// game_text.cpp: guest memory the port keeps below arena high for rewritten game texts (main.cpp sets it)
+inline constexpr u32 kTextScratchSize = 0x4000;
+extern u32 g_textScratch;
 
 // --- VM region (vm.cpp) ---------------------------------------------------------------
 void vmFlushAll();
@@ -262,6 +265,7 @@ void codecSnapshotWritten(u32 addr, u32 width, u32 height, bool black);
 void buttonIconsUpdate();  // gfx/button_icons.cpp: Xbox / PlayStation button prompts per the setting, controller and bindings
 void buttonIconsNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes);  // a bound texture (baked prompts)
 int buttonPromptStyle();  // gfx/button_icons.cpp: the prompts' buttons: -1 GameCube (the setting), 0 Xbox, 1 PlayStation
+int gameButtonFace(int which);  // gfx/button_icons.cpp: the SDL button the GameCube A / B / X / Y (0-3) is on
 // gfx/prompt_text.cpp: the game's "PRESS START + B / + A BUTTON TO EXIT" and "PUSH START + A
 // BUTTON" as the MGS2 layout works ("PRESS START BUTTON TO EXIT", "PUSH [View] BUTTON"): a bound
 // texture (palette textures: their palette), and the layout, controller or prompt style changed

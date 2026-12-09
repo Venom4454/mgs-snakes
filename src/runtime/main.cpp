@@ -917,6 +917,8 @@ void viFrameHook() {
                  peekGuest32(p - 16), peekGuest32(p - 12), peekGuest32(p - 8), peekGuest32(p - 4));
         }
     }
+    extern void readTrapTick();
+    readTrapTick();  // (R2_READ_TRAP: profiler.cpp)
     // R2_MEM_DUMP=<vblank>,<phys addr>,<len>[;...]: guest memory -> build/mem_<vblank>_<addr>.bin.
     static const char* memDump = getenv("R2_MEM_DUMP");
     for (const char* s = memDump; s && *s;) {
@@ -1074,7 +1076,9 @@ static u32 bootDisc() {
     wr32(0x80000028, kMem1Size);        // physical memory size
     wr32(0x8000002C, 3);                // console type: retail
     wr32(0x80000030, 0);                // arena low: from the linker symbol
-    wr32(0x80000034, bi2Addr);          // arena high: below bi2/FST
+    // arena high: below bi2/FST, less 16 KB the port keeps for its copies of game texts (game_text.cpp)
+    g_textScratch = (bi2Addr - kTextScratchSize) & ~0x1Fu;
+    wr32(0x80000034, g_textScratch);
     wr32(0x80000038, fstAddr);
     wr32(0x8000003C, fstMax);
     wr32(0x800000CC, 0);                // video mode: NTSC
@@ -1084,7 +1088,7 @@ static u32 bootDisc() {
     wr32(0x800000F4, bi2Addr);
     wr32(0x800000F8, u32(kBusClock));
     wr32(0x800000FC, u32(kCpuClock));
-    logf("boot", "DOL entry %08X, FST at %08X, arena high %08X", entry, fstAddr, bi2Addr);
+    logf("boot", "DOL entry %08X, FST at %08X, arena high %08X (the port's text copies above it)", entry, fstAddr, g_textScratch);
     return entry;
 }
 
