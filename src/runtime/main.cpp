@@ -1562,6 +1562,10 @@ int main(int argc, char** argv) {
         if (!r) fatal("this disc (game ID %s) is not a release of The Twin Snakes this build was made with (%s)", id, regionList().c_str());
         selectRegion(r);
         logf("disc", "release: %s (%s)", regionName(id), id);
+        if (settings::palTiming()) {
+            viSetRate(settings::appliedFps(settings::get().fps));
+            logf("vi", "the European release counts 50 frames a second: it runs at 50 Hz, as on a PAL console");
+        }
     }
     tableInit();
     // R2_CRASH_TEST=host|abort (tests): a crash right here, to see what the log says about one

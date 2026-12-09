@@ -519,6 +519,17 @@ const char* resolutionName(Resolution r) {
     }
 }
 
+// The European release (GGSPA4) counts its game time in 50 Hz frames (its grip lasts 1500 frames
+// where the USA and Japanese releases count 1800; Snake runs 1.2 times as far a frame): at 60 it ran
+// 1.2 times too fast (subtitles ahead of the voices, O2 running out sooner). It gets the 50 Hz a PAL
+// console gives it. (The runtime still says NTSC at 0x800000CC: the game keeps its 512x448 picture.)
+bool palTiming() { return !strcmp(regionId(), "GGSPA4"); }
+
+int appliedFps(int fps) {
+    if (palTiming()) return 50;
+    return kGameHighFps ? fps : 60;
+}
+
 const char* aspectName(Aspect a) {
     switch (a) {
     case Aspect::R4_3: return "4:3 (original)";

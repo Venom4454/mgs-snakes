@@ -909,6 +909,13 @@ bool aspectRow(const char* text, settings::Aspect& value, const char* help) {
 }
 
 bool fpsRow(const char* text, int& fps, const char* help) {
+    if (settings::palTiming()) {  // (the European release: 50, as on a PAL console)
+        infoRow(text, "50 FPS",
+                "The European release counts its game time in 50 frames a second, as on a PAL console: at 60 it "
+                "would run 1.2 times too fast.",
+                kDim);
+        return false;
+    }
     if (!settings::kGameHighFps) {  // (60 only for now: see settings.h kGameHighFps)
         infoRow(text, "60 FPS",
                 "The game's own 60 for now: above it the game ran too fast. Higher frame rates come with a "

@@ -303,6 +303,9 @@ inline constexpr int kFpsChoices[] = {60, 90, 120, 144};
 // half drawn). Until a high frame rate mode is found for it (as Red Two's frame delta for
 // Rogue Leader), the retrace stays at 60 whatever the setting says (the setting is kept).
 inline constexpr bool kGameHighFps = false;
-inline int appliedFps(int fps) { return kGameHighFps ? fps : 60; }
+// The retrace rate the game runs at (hw.cpp viSetRate): 60 (59.94 Hz), or 50 for the European
+// release, whose game logic counts 50 frames a second (settings.cpp).
+int appliedFps(int fps);
+bool palTiming();  // the disc's release is built for 50 Hz (the European release)
 
 }  // namespace rt::settings

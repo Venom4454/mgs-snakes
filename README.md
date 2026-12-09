@@ -12,7 +12,9 @@ translated to C++ ahead of time and runs on a native runtime that stands in for 
 hardware. **No game data is included**: you need your own disc images of the game, discs 1 and 2
 of the same release - USA (`GGSEA4`), Europe (`GGSPA4`) or Japan (`GGSJA4`), revision 0; RVZ,
 ISO/GCM (NKit ISOs too), WIA or GCZ - for the downloads as for your own build. Each release's code
-is recompiled from its own discs, so all three run as they are, with their own saves.
+is recompiled from its own discs, so all three run as they are, with their own saves. The European
+release runs at 50 frames a second, as on a PAL console: its game timing is built for 50 Hz (at 60
+it ran 1.2 times too fast).
 
 **Downloads**: Windows (zip), Linux / Steam Deck (AppImage), macOS (Apple Silicon, zip) and
 Android (APK, experimental) builds are on the [Releases](../../releases) page. They contain the

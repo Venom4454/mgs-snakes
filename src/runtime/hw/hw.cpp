@@ -97,9 +97,8 @@ u16 vi[0x40] = {};
 u64 s_viFrameStartTb = 0;
 u64 s_viDueTb = 0;  // when the timer was asked to raise the current retrace
 u32 s_viFrames = 0;
-// Retrace period: 59.94 Hz (NTSC) unless the player picked a higher frame rate (settings fps):
-// the game paces its frames on the retrace, and its frame delta is then corrected
-// (hle_GameFrameDelta), so gameplay keeps its speed.
+// Retrace period: 59.94 Hz (NTSC), or 50 Hz for the European release (settings appliedFps): the
+// game paces its frames on the retrace and steps its logic once a frame.
 u64 kViPeriod = kTbClock * 1001 / 60000;
 double s_viHz = 60000.0 / 1001.0;
 
