@@ -752,7 +752,7 @@ void prepareTextures() {
             const u32 bytes0 = textureBytes(fmt, w, h, 1);
             buttonIconsNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0);
             gameTextNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0);  // (game_text.cpp)
-            if ((fmt == 8 && w == 222 && h == 14) || (fmt == 9 && w == 224 && h == 12)) {
+            if ((fmt == 8 && w == 222 && h == 14) || (fmt == 9 && w == 224 && h == 12) || (fmt == 9 && w == 72 && h == 14)) {  // (+ the menus' legend)
                 const auto it = s_tlutLoads.find(tlutReg & 0x3FF);
                 if (it != s_tlutLoads.end())
                     promptTextNoteTexture(fmt, w, h, physPtr(addr, bytes0), bytes0, (tlutReg >> 10) & 3,
