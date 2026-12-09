@@ -455,7 +455,9 @@ void pauseLoop() {
     logf("gfx", "game resumed after %.1f s paused", double(d) / double(kTbClock));
 }
 
-void endFrame() {
+// repeat: the frame showed no new picture (a picture the VI never showed was left out of the XFB):
+// not counted as a presented frame in the session log's figures
+void endFrame(bool repeat = false) {
     if (!s_inFrame) return;
     menuDraw();
     touchDraw();
@@ -465,7 +467,7 @@ void endFrame() {
     mods::textureFrame(true);
     const u64 endDone = tbNow();
     frameLog(endStart, endDone);
-    diagFramePresented(s_frameDraws, endDone - endStart);  // session log: perf lines, stall reports (profiler.cpp)
+    if (!repeat) diagFramePresented(s_frameDraws, endDone - endStart);  // session log: perf lines, stall reports (profiler.cpp)
     tileFrameEnd();
     hudFrameEnd(s_frameWorldDraws >= 20);  // (a few perspective draws could be a 2D screen's detail)
     s_frameWorldDraws = 0;
@@ -2016,9 +2018,11 @@ void onCommand(const u8* p, u32 len) {
             // screen, and this one does only if a flip follows. The Twin Snakes renders on through
             // a stage load without flipping (the VI held the logo's last frame for half a second):
             // the logo's fading frames and two frames of the new stage, drawn before its fade-in,
-            // went to the hidden XFB, and presented, the stage's frames flashed on screen. Such
-            // pictures stay in the Aurora frame unpresented (the next one shown replaces them), up
-            // to a bound that keeps one Aurora frame from growing without end.
+            // went to the hidden XFB, and presented, the stage's frames flashed on screen. Such a
+            // picture does not go into the XFB Aurora presents: its Aurora frame ends there, showing
+            // the last picture again. (They used to stay in one Aurora frame until the next one shown:
+            // a load's pictures filled its fixed buffers - "frame buffers full: 23,106 draws dropped"
+            // at the opening's start - and what was dropped were the last draws, the picture shown.)
             bool hiddenPicture = false;
             if (completes) {
                 const u32 flips = viFlipCount();
@@ -2029,6 +2033,13 @@ void onCommand(const u8* p, u32 len) {
                 if (hiddenPicture) {
                     if (s_hiddenRun++ == 0 && (s_hiddenRuns++ == 0 || s_copyLog))
                         logf("gfx", "pictures copied into an XFB the VI does not show (%08X, no flip since the last one): not presented", dest);
+                    if (disp && s_copyLog)
+                        logf("gfx", "display copy -> %08X: not shown (%u draws in the frame)", dest, s_frameDraws);
+                    s_efbFresh = true;
+                    if (s_xfb) {
+                        endFrame(true);  // (the copy is left out: Aurora's next frame starts from a cleared EFB anyway)
+                        return;
+                    }
                     completes = false;
                 } else {
                     s_hiddenRun = 0;
