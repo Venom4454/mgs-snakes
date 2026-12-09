@@ -124,10 +124,13 @@ struct Settings {
     // window behind a borderless fullscreen one; menus, another window in front and the controller let
     // it go (input.cpp kbmApply)
     bool confineMouse = true;
-    // V-Sync: each frame waits for the display's refresh (Aurora's Fifo present mode). Off (the
-    // default): frames go out as soon as they are ready (Mailbox: no tearing where the system has
-    // it, else Immediate); the game paces itself on the emulated retrace either way
-    bool vsync = false;
+    // V-Sync: 1 each frame waits for the display's refresh (Aurora's Fifo present mode); 0 frames go
+    // out as soon as they are ready (Mailbox: no tearing where the system has it, else Immediate); the
+    // game paces itself on the emulated retrace either way. -1 Auto (the default; issue #45): on where
+    // every frame crosses from the graphics chip the game renders on to another that drives the display
+    // (a laptop's dedicated and integrated chips: sysinfo framesCrossGpus - one such laptop ran the dock
+    // at 24 fps with it off and 54 with it on), else off
+    int vsync = -1;
     // Multisample anti-aliasing: 1 (off) or 4 samples (WebGPU allows no other count); Aurora sets
     // it up when it starts, so a change applies from the next start
     int msaa = 1;

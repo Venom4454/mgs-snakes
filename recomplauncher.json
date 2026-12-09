@@ -289,12 +289,13 @@
     },
     {
       "id": "vsync", "label": "V-Sync", "group": "Display",
-      "help": "On: each frame waits for the display's refresh. Off: shown as soon as it is ready, without tearing where the system allows it. If the frame rate drops in fullscreen, try the other setting.",
+      "help": "On: each frame waits for the display's refresh. Off: shown as soon as it is ready, without tearing where the system allows it. Auto: on where a laptop shows its dedicated graphics chip's frames through its other chip, off elsewhere. If the frame rate drops in fullscreen, try another setting.",
       "choices": [
-        { "label": "Off", "set": { "vsync": "0" } },
-        { "label": "On", "set": { "vsync": "1" } }
+        { "label": "Auto", "set": { "vsync": "auto" } },
+        { "label": "Off", "set": { "vsync": "off" } },
+        { "label": "On", "set": { "vsync": "on" } }
       ],
-      "defaults": { "vsync": "0" }
+      "defaults": { "vsync": "auto" }
     },
     {
       "id": "precompile_shaders", "label": "Prepare shaders at start", "group": "Display",

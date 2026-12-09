@@ -75,6 +75,7 @@ namespace fifo = aurora::gx::fifo;
 namespace {
 
 bool s_enabled = false;
+bool s_vsyncAtStart = false;  // (vsyncAtStart)
 bool s_inFrame = false;
 u64 s_lastFrameTb = 0;
 u64 s_frames = 0;
@@ -2279,7 +2280,8 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     cfg.msaa = settings::get().msaa >= 4 ? 4 : 1;  // (WebGPU: 1 or 4 samples)
     // The game paces itself on the emulated retrace; V-Sync (the setting) only makes presents wait
     // for the display's refresh as well (issue #45: try it when a driver forces its own)
-    cfg.vsync = settings::get().vsync;
+    cfg.vsync = sysinfo::vsyncOn();  // (Auto, before the window: the rendering adapter drives no display)
+    s_vsyncAtStart = cfg.vsync;
     s_testClear = envFlag("R2_GFX_TEST");
     if (const char* d = getenv("R2_GX_DUMP")) {
         char* end = nullptr;
@@ -2708,5 +2710,7 @@ void bridgeAfterLoad() {
     s_lastPictureDest = s_lastPictureFlips = s_hiddenRun = 0;
     logf("state", "renderer state replayed");
 }
+
+bool vsyncAtStart() { return s_vsyncAtStart; }
 
 }  // namespace rt::gfx

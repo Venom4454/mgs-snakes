@@ -65,6 +65,7 @@
 #include "../cpu_speed.h"
 #include "../discord.h"
 #include "../update.h"
+#include "../sysinfo.h"
 #include "../gyro.h"
 #include "../runtime.h"
 #include "../recomp_saves_sync.h"
@@ -1680,12 +1681,26 @@ int hdrPaperNits() {
     return s.hdrPaper > 0 ? s.hdrPaper : int(std::lround(s_hdrDisplay.paper));
 }
 
+// V-Sync as the setting applies now (Auto follows the display the window is on: sysinfo vsyncOn),
+// from applyDisplaySettings and twice a second from hdrTick (the window may move to another display)
+void applyVsync() {
+    static int applied = -1;  // (Aurora started with what vsyncOn said then: gx_bridge.cpp)
+    const int want = sysinfo::vsyncOn() ? 1 : 0;
+    if (applied < 0) applied = gfx::vsyncAtStart() ? 1 : 0;
+    if (want != applied) {
+        applied = want;
+        aurora_enable_vsync(want != 0);
+        logf("display", "V-Sync %s%s", want ? "on" : "off", settings::get().vsync < 0 ? " (setting Auto)" : "");
+    }
+}
+
 void hdrTick() {
     static u64 lastMs = 0;
     const u64 now = SDL_GetTicks();
     if (!s_hdrRead || now - lastMs >= 500) {
         lastMs = now;
         hdrReadDisplay();
+        applyVsync();  // (V-Sync Auto: the window may have moved to another display)
     }
     const settings::Settings& s = settings::get();
     const bool want = s.hdr && s_hdrDisplay.on && hdrSupportedHere();
@@ -1839,12 +1854,22 @@ void pageDisplay(settings::Settings& s) {
     if (fpsRow("Frame rate", s.fps, "Above 60 the game runs more frames per second at its normal speed."))
         s_changed = s_display = true;
     if (toggleRow("Show frame rate", s.showFps, "Frames per second in the top-left corner.")) s_changed = true;
-    if (toggleRow("V-Sync", s.vsync,
-                  "On: each frame waits for the display's refresh. Off: each frame is shown as soon as it is ready, "
-                  "without tearing where the system allows it. The game keeps its own speed either way. If the frame "
-                  "rate drops in fullscreen, try the other setting (and the graphics driver's own V-Sync on \"Use "
-                  "the 3D application setting\")."))
-        s_changed = s_display = true;
+    {
+        const bool sel = rowBegin("V-Sync", "On: each frame waits for the display's refresh. Off: each frame is shown as soon as it "
+                                            "is ready, without tearing where the system allows it. Auto: on where a laptop shows "
+                                            "its dedicated graphics chip's frames through its other chip (frames go out faster "
+                                            "that way there), off elsewhere. The game keeps its own speed either way. If the "
+                                            "frame rate drops in fullscreen, try another setting (and the graphics driver's own "
+                                            "V-Sync on \"Use the 3D application setting\").");
+        static const char* const kNames[] = {"AUTO (ON HERE)", "AUTO (OFF HERE)", "OFF", "ON"};
+        const int cur = std::clamp(s.vsync, -1, 1) + 1;  // auto, off, on
+        const char* label = cur == 0 ? kNames[sysinfo::vsyncOn() ? 0 : 1] : kNames[cur + 1];
+        const int next = choiceStep(cur, 3, selector("vsync", label, cur > 0, cur < 2, sel), sel);
+        if (next != cur) {
+            s.vsync = next - 1;
+            s_changed = s_display = true;
+        }
+    }
     if (toggleRow("Prepare shaders at start", s.precompileShaders,
                   s_launcher ? "Before the game starts, compiles every shader it has used on this device (PREPARING "
                                "SHADERS). Off: the game starts at once and objects may pop in while their shaders compile."
@@ -4434,13 +4459,7 @@ void pausedCard() {
 
 void applyDisplaySettings() {
     const settings::Settings& s = settings::get();
-    static int vsyncApplied = -1;  // (Aurora started with the setting: gx_bridge.cpp)
-    if (vsyncApplied < 0) vsyncApplied = s.vsync;
-    if (int(s.vsync) != vsyncApplied) {
-        vsyncApplied = s.vsync;
-        aurora_enable_vsync(s.vsync);
-        logf("display", "V-Sync %s", s.vsync ? "on" : "off");
-    }
+    applyVsync();
     VISetFrameBufferScale(settings::resolutionScale(s.resolution));
     applyDisplayAspect();
     AuroraSetUberShaders(uberShaderMode());

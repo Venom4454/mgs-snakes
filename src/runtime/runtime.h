@@ -237,6 +237,7 @@ void set(int item, bool on);  // applied at the game's next frame
 
 namespace gfx {
 bool menuOpen();  // gfx/menu.cpp: the settings menu has the controls (the game sees idle pads)
+bool vsyncAtStart();  // gx_bridge.cpp: V-Sync as Aurora was started with it
 bool launcherShowing();  // gfx/menu.cpp: the launcher is up (the game has not started)
 void toast(const std::string& text, double seconds = 2.5);  // gfx/menu.cpp: a short message on screen
 void requestPause();  // gfx/gx_bridge.cpp: hold the whole game until a touch, a button or a key (the touch PAUSE)
