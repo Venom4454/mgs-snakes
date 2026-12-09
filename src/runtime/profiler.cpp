@@ -449,6 +449,55 @@ const char* presentModeName(u32 mode) {  // (WGPUPresentMode)
 u64 g_idleTb = 0;  // events.cpp idleWait: time the game thread spent waiting for the next event
 u64 g_auroraWaitTb = 0;
 
+#ifdef _WIN32
+// R2_READ_TRAP=<guest address>,<seconds> (debugging): from that many seconds on, the host page holding
+// the address is made unreadable; the first access logs the call stack that made it (and the page is
+// readable again). Finds the code that reads some data, e.g. the game's text drawing.
+namespace {
+u8* s_trapPage = nullptr;
+DWORD s_trapOld = 0;
+LONG CALLBACK readTrapHandler(EXCEPTION_POINTERS* e) {
+    const EXCEPTION_RECORD* r = e->ExceptionRecord;
+    if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || !s_trapPage || r->NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
+    const auto* a = reinterpret_cast<const u8*>(r->ExceptionInformation[1]);
+    if (a < s_trapPage || a >= s_trapPage + 4096) return EXCEPTION_CONTINUE_SEARCH;
+    DWORD old = 0;
+    VirtualProtect(s_trapPage, 4096, s_trapOld, &old);
+    u64 chain[12] = {};
+    chain[0] = e->ContextRecord->Rip;
+    unwind(*e->ContextRecord, chain + 1, 11);
+    std::lock_guard lock(s_symMu);
+    symInit();
+    std::string line;
+    for (u64 f : chain)
+        if (f) line += (line.empty() ? "" : " <- ") + resolve(f).name;
+    logf("trap", "read of the trapped page at +%llX: %s", (unsigned long long)(a - s_trapPage), line.c_str());
+    s_trapPage = nullptr;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+}  // namespace
+
+void readTrapTick() {
+    static const char* spec = getenv("R2_READ_TRAP");
+    static bool armed = false;
+    if (!spec || armed) return;
+    char* end = nullptr;
+    const u32 addr = u32(strtoul(spec, &end, 16));
+    const double at = *end == ',' ? atof(end + 1) : 0.0;
+    static const u64 t0 = tbNow();
+    if (double(tbNow() - t0) / double(kTbClock) < at) return;
+    armed = true;
+    u8* host = physPtr(addr & 0x1FFFFFFF, 1);
+    if (!host) return;
+    AddVectoredExceptionHandler(1, readTrapHandler);
+    s_trapPage = reinterpret_cast<u8*>(uintptr_t(host) & ~uintptr_t(4095));
+    VirtualProtect(s_trapPage, 4096, PAGE_NOACCESS, &s_trapOld);
+    logf("trap", "page of %08X unreadable now", addr);
+}
+#else
+void readTrapTick() {}
+#endif
+
 void diagStart() {
 #ifdef _WIN32
     std::thread(stallWatchdog, gameThreadHandle()).detach();

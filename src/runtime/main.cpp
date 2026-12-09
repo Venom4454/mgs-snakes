@@ -917,6 +917,8 @@ void viFrameHook() {
                  peekGuest32(p - 16), peekGuest32(p - 12), peekGuest32(p - 8), peekGuest32(p - 4));
         }
     }
+    extern void readTrapTick();
+    readTrapTick();  // (R2_READ_TRAP: profiler.cpp)
     // R2_MEM_DUMP=<vblank>,<phys addr>,<len>[;...]: guest memory -> build/mem_<vblank>_<addr>.bin.
     static const char* memDump = getenv("R2_MEM_DUMP");
     for (const char* s = memDump; s && *s;) {
