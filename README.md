@@ -87,7 +87,9 @@ the quick ones: resume, the save state slot, save and load.
   ask first.
 - **Texture packs.** Dolphin's packs work as they are (their `GGSEA4` folder goes in `textures`
   next to the saves; `GGSPA4`, `GGSJA4` or `GGS` too), and the menu can import the ones in
-  Dolphin's folder. A pack made for one release also works on the others.
+  Dolphin's folder. A pack made for one release also works on the others. Images saved without
+  mipmaps get them built as they load, so the pack's textures stay smooth in the distance and
+  anisotropic filtering applies to them.
 - **Mods.** Gecko and Action Replay codes as Dolphin runs them (`codes.ini` next to the saves, or
   imported from Dolphin; MODS switches them), including codes that change the game's code: the
   functions they change run in an interpreter, the rest stays recompiled. File mods replace the
