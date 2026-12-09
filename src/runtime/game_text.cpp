@@ -12,9 +12,10 @@
 // a GameCube button is given to TextLayout as a rewritten copy in memory the port keeps for it (16 KB
 // below arena high, main.cpp), its lines wrapped again where a name made them longer.
 //
-// PlayStation buttons are their symbols (cross, circle, square, triangle): drawn into the game's own
-// font, in the bitmap space of characters no English text uses ({ | } ~ [ \ ] ^ _ `; codes ^ _ ` ~), so
-// "Press [square] to use." is no longer than the original and fits its panel. The font (FontGlyphTable,
+// PlayStation buttons are their symbols (cross, circle, square, triangle), so "Press [square] to use."
+// is no longer than the original and fits its panel: drawn into the game's own font for the moment
+// TextLayout draws such a text, in the bitmap space of { | } ~ [ \ ] ^ _ ` (codes ^ _ ` ~; { | } are the
+// game's ruby markup), which is put back as it returns. The font (FontGlyphTable,
 // FontBitmaps): one u32 per character from 32 - y offset << 26 | (width - 1) << 20 | bitmap offset -
 // and bitmaps of 24 rows x width, 2 bits a pixel, packed (the game's own glyph drawing, 7F020EE0..).
 //
@@ -123,38 +124,72 @@ u32 runBytes(const Font& f, const char* codes, u32& start) {
     return total;
 }
 
-// The symbols in the font (again: a stage load may bring the font back). False: names in words.
-bool symbolsReady() {
+// Where the symbols go: the bitmap space of { | } ~ and of [ \ ] ^ _ ` (two symbols each). False: the
+// font is not as expected (names in words).
+struct SymbolPlace {
+    Font f;
+    u32 offs[4] = {};
+};
+bool symbolPlace(SymbolPlace& sp) {
     static int failed = 0;
-    const Font f = font();
-    if (!f.table) return false;
-    static u32 entries[4] = {}, table = 0;
-    if (table == f.table) {
-        bool same = true;
-        for (int i = 0; i < 4; i++) same &= f.entry(kSymbolCode[i]) == entries[i];
-        if (same) return true;
-    }
-    // the bitmap space: { | } ~ and [ \ ] ^ _ ` (each run holds two symbols)
+    sp.f = font();
+    if (!sp.f.table) return false;
     u32 run1 = 0, run2 = 0;
-    const u32 bytes1 = runBytes(f, "{|}~", run1), bytes2 = runBytes(f, "[\\]^_`", run2);
+    const u32 bytes1 = runBytes(sp.f, "{|}~", run1), bytes2 = runBytes(sp.f, "[\\]^_`", run2);
     if (bytes1 < 2 * kSymbolBytes || bytes2 < 2 * kSymbolBytes) {
         if (failed++ == 0) logf("text", "the font's { | } ~ [ \\ ] ^ _ ` are not where expected: PlayStation buttons named in words");
         return false;
     }
-    const u32 offs[4] = {run1, run1 + kSymbolBytes, run2, run2 + kSymbolBytes};
-    for (int i = 0; i < 4; i++) {
-        u8* p = physPtr((f.base + offs[i]) & 0x1FFFFFFF, kSymbolBytes);
-        u8* e = physPtr((f.table + 4 * u32(kSymbolCode[i] - 32)) & 0x1FFFFFFF, 4);
-        if (!p || !e) return false;
-        const std::vector<u8> bmp = symbolBitmap(i);
-        memcpy(p, bmp.data(), kSymbolBytes);
-        entries[i] = u32(kSymbolW - 1) << 20 | offs[i];
-        wr32(f.table + 4 * u32(kSymbolCode[i] - 32), entries[i]);
-    }
-    table = f.table;
-    static int lines = 0;
-    if (lines++ < 3) logf("text", "PlayStation button symbols drawn into the game's font (codes ^ _ ` ~)");
+    sp.offs[0] = run1, sp.offs[1] = run1 + kSymbolBytes, sp.offs[2] = run2, sp.offs[3] = run2 + kSymbolBytes;
     return true;
+}
+bool symbolsAvailable() {
+    SymbolPlace sp;
+    return symbolPlace(sp);
+}
+
+// The symbols in the font while the game draws one text (TextLayout draws its glyphs before it
+// returns: R2_LOGFN of the glyph drawing, 7F020EBC, showed every call inside it); the characters whose
+// space they take are put back after, so every other text sees the font unchanged.
+class SymbolsInFont {
+public:
+    SymbolsInFont() {
+        if (!symbolPlace(sp_)) return;
+        for (int i = 0; i < 4; i++) {
+            bmp_[i] = physPtr((sp_.f.base + sp_.offs[i]) & 0x1FFFFFFF, kSymbolBytes);
+            if (!bmp_[i] || !physPtr((sp_.f.table + 4 * u32(kSymbolCode[i] - 32)) & 0x1FFFFFFF, 4)) return;
+        }
+        for (int i = 0; i < 4; i++) {
+            saved_[i].assign(bmp_[i], bmp_[i] + kSymbolBytes);
+            entry_[i] = sp_.f.entry(kSymbolCode[i]);
+            const std::vector<u8> bmp = symbolBitmap(i);
+            memcpy(bmp_[i], bmp.data(), kSymbolBytes);
+            wr32(sp_.f.table + 4 * u32(kSymbolCode[i] - 32), u32(kSymbolW - 1) << 20 | sp_.offs[i]);
+        }
+        on_ = true;
+        static int lines = 0;
+        if (lines++ < 3) logf("text", "PlayStation button symbols drawn into the game's font for this text (codes ^ _ ` ~)");
+    }
+    ~SymbolsInFont() {
+        if (!on_) return;
+        for (int i = 3; i >= 0; i--) {  // (reverse: the runs' saved bytes overlap nothing, but entries last)
+            memcpy(bmp_[i], saved_[i].data(), kSymbolBytes);
+            wr32(sp_.f.table + 4 * u32(kSymbolCode[i] - 32), entry_[i]);
+        }
+    }
+    SymbolsInFont(const SymbolsInFont&) = delete;
+    SymbolsInFont& operator=(const SymbolsInFont&) = delete;
+
+private:
+    SymbolPlace sp_;
+    u8* bmp_[4] = {};
+    std::vector<u8> saved_[4];
+    u32 entry_[4] = {};
+    bool on_ = false;
+};
+
+bool hasSymbol(const std::string& s) {
+    return std::any_of(s.begin(), s.end(), [](char ch) { return std::find(std::begin(kSymbolCode), std::end(kSymbolCode), ch) != std::end(kSymbolCode); });
 }
 
 // A line's width in the game's font (pixels; 0 without the font)
@@ -162,7 +197,10 @@ u32 lineWidth(const Font& f, const std::string& line) {
     if (!f.table) return 0;
     u32 w = 0;
     for (unsigned char ch : line)
-        if (ch >= 32 && ch < 127) w += ((f.entry(ch) >> 20) & 63) + 1;
+        if (std::find(std::begin(kSymbolCode), std::end(kSymbolCode), char(ch)) != std::end(kSymbolCode))
+            w += kSymbolW;  // (the font holds the symbols only while the text is drawn)
+        else if (ch >= 32 && ch < 127)
+            w += ((f.entry(ch) >> 20) & 63) + 1;
     return w;
 }
 
@@ -173,7 +211,7 @@ Name padName(int b, bool ps) {
     static const char* const kPs[] = {"Cross", "Circle", "Square", "Triangle", "Create", "PS", "Options", "L3", "R3", "L1", "R1",
                                       "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right"};
     if (b < 0 || b >= int(std::size(kXbox))) return {};
-    if (ps && b <= 3 && symbolsReady()) return {std::string(1, kSymbolCode[b]), ""};  // (the symbol alone)
+    if (ps && b <= 3 && symbolsAvailable()) return {std::string(1, kSymbolCode[b]), ""};  // (the symbol alone)
     const char* n = ps ? kPs[b] : kXbox[b];
     // face buttons and the two in the middle are "... Button", the rest go by their names alone
     return {n, b <= 6 ? "Button" : ""};
@@ -491,6 +529,7 @@ void hle_TextLayout(Ctx& c) {
         std::string in;
         for (u32 i = 0; p && i < kSlot && p[i]; i++) in += char(p[i]);
         std::string out;
+        bool symbols = false;
         if (in.find("Button") != std::string::npos || in.find("Stick") != std::string::npos) {
             if (rewrite(in, out)) {
                 if (const u32 copy = copyFor(str, in, out)) {
@@ -501,8 +540,14 @@ void hle_TextLayout(Ctx& c) {
                         logf("text", "the game's button names for the player's controls: \"%s\"", shown.c_str());
                     }
                     c.r[4] = copy;
+                    symbols = hasSymbol(out);
                 }
             }
+        }
+        if (symbols) {
+            const SymbolsInFont scoped;
+            orig(c);
+            return;
         }
     }
     orig(c);
