@@ -1092,7 +1092,7 @@ void triggerMeter() {
 
 // a bar from lo to hi percent (steps of `step` from the controller / keys, any value by mouse)
 bool percentRow(const char* text, int& v, const char* help, int lo = 0, int hi = 100, int step = 5,
-                const char* format = "%d%%") {
+                const char* format = "%d%%", const char* atLowest = nullptr) {
     const bool sel = rowBegin(text, help);
     const float w = 380.f * s_ui, h = ImGui::GetFrameHeight();
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1122,7 +1122,8 @@ bool percentRow(const char* text, int& v, const char* help, int lo = 0, int hi =
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, sel ? vec(kGold) : vec(kText));
-    ImGui::Text(format, nv);
+    if (atLowest && nv == lo) ImGui::TextUnformatted(atLowest);  // ("OFF")
+    else ImGui::Text(format, nv);
     ImGui::PopStyleColor();
     if (nv == v) return false;
     v = nv;
@@ -1517,6 +1518,11 @@ void pageGame(settings::Settings& s) {
                   "Disc reads at SSD speed instead of the GameCube drive's 3 MB/s: areas load sooner. What the game "
                   "streams as it plays (cutscenes, the credits' movie, music and voices) still comes at the drive's "
                   "speed: the game is timed for it (faster, it crashed in the credits)."))
+        s_changed = true;
+    if (toggleRow("Keep mouse in window", s.confineMouse,
+                  "Playing with the keyboard and mouse, the mouse pointer stays inside the game's window: it cannot "
+                  "wander onto another monitor, and a click at the screen's edge cannot land on a window behind the "
+                  "game. Menus, Alt + Tab and a controller let it go."))
         s_changed = true;
     if (toggleRow("Vent silhouette", s.crawlShade,
                   "Crawling into a vent or under a wall, the game darkens the first-person view toward the edges of "
@@ -3390,6 +3396,14 @@ void pageControls() {
                   "once."))
         s_changed = true;
     triggerMeter();
+    heading("VIBRATION");
+    if (percentRow("Vibration", settings::get().rumble,
+                   "How hard the controller rumbles when the game shakes it: 100% is the strength it always had, 200% "
+                   "the motors' full strength, 0% off. Each change gives a short rumble at the new strength.",
+                   0, 200, 10, "%d%%", "OFF")) {
+        s_changed = true;
+        input::previewRumble();
+    }
     heading("ON-SCREEN BUTTONS");
     {
         settings::Settings& st = settings::get();
@@ -4154,6 +4168,7 @@ bool launcherFrame() {
     modsPoll();
     updatePoll();
     hdrTick();  // (the launcher in HDR too)
+    input::menuFrame();
     const float t = float(double(SDL_GetTicks()) / 1000.0);
     drawMenu(settings::get(), t);
     if (s_open) bindSelfTest();
@@ -4495,6 +4510,7 @@ void menuDraw() {
     modsPoll();
     updatePoll();
     hdrTick();
+    if (menuOpen()) input::menuFrame();  // (the Vibration row's short rumble ends; the mouse may leave the window)
     // button prompts follow the bindings (a controller connected, a rebind): checked twice a second
     {
         static u64 lastIconsTb = 0;

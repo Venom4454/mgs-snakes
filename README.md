@@ -77,7 +77,9 @@ the quick ones: resume, the save state slot, save and load.
   against a wall they peek around its corner. Snake
   runs at a diagonal too: the original walks when the stick is pushed fully to a diagonal (Run on
   diagonals in the menu turns that back on). Button prompts (pause screen, codec, incoming calls,
-  the torture) show your controller's buttons or your keys.
+  the torture) show your controller's buttons or your keys. Vibration goes from off to 200% (100% is
+  the usual strength), and with the keyboard and mouse the pointer stays inside the game's window
+  in play (GAME > "Keep mouse in window").
 - **Psycho Mantis.** Move the controller to port 2, 3 or 4 from the menu, and choose which games
   he finds on your memory card and how many saves he counts. The menu also has Meryl's codec
   frequency, for anyone without the case's back.

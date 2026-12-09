@@ -210,12 +210,47 @@ void scanTest() {
 PADStatus s_lastPads[PAD_CHANMAX] = {};  // what PADRead gave last (reused while a scan runs)
 u32 s_rumbleWant[PAD_CHANMAX] = {}, s_rumbleSent[PAD_CHANMAX] = {};
 
+// Keep the mouse in the window (setting confine_mouse, issue #57): SDL's mouse grab while in play
+// with the keyboard and mouse and the window focused. Without it the pointer (hidden in play) went
+// on to a second monitor, or a click at a borderless fullscreen window's edge landed on another
+// window and the game lost the mouse. Menus, the controller, Alt + Tab and test runs let it go.
+bool s_grab = false;
+void setGrab(bool on) {
+    if (on == s_grab) return;
+    s_grab = on;
+    if (SDL_Window* w = aurora_get_window()) SDL_SetWindowMouseGrab(w, on);
+    static int lines = 0;
+    if (lines++ < 40) logf("input", "mouse %s", on ? "kept in the window (setting Keep mouse in window)" : "free to leave the window");
+}
+
+u64 s_rumblePreviewEndTb = 0;  // the Vibration row's short rumble at the new strength (previewRumble)
+
+// Vibration (settings rumble, issue #55): 0% sends no rumble at all; otherwise the player's controller
+// runs its motors at the strength's share of their range - Aurora's controller intensity, half of the
+// range at 100% (what the game's rumble always had), the whole range at 200%.
 void applyRumble() {  // JoystickAccess held
-    for (u32 i = 0; i < PAD_CHANMAX; i++)
-        if (s_rumbleWant[i] != s_rumbleSent[i]) {
-            s_rumbleSent[i] = s_rumbleWant[i];
-            PADControlMotor(i, s_rumbleWant[i]);
+    const int strength = std::clamp(settings::get().rumble, 0, 200);
+    const bool preview = s_rumblePreviewEndTb && tbNow() < s_rumblePreviewEndTb;
+    if (!preview) s_rumblePreviewEndTb = 0;
+    bool any = preview;
+    for (u32 i = 0; i < PAD_CHANMAX; i++) any |= s_rumbleWant[i] == PAD_MOTOR_RUMBLE;
+    if (strength > 0 && any) {
+        const u16 v = u16(std::min(65535l, std::lround(32767.5 * strength / 100.0)));
+        u16 lo = 0, hi = 0;
+        if (PADGetRumbleIntensity(0, &lo, &hi) && (lo != v || hi != v) && PADSetRumbleIntensity(0, v, v)) {
+            static int lines = 0;
+            if (lines++ < 20) logf("input", "vibration %d%%: the controller's motors at %.0f%% of their range", strength, v * 100.0 / 65535.0);
+            if (s_rumbleSent[0] == PAD_MOTOR_RUMBLE) s_rumbleSent[0] = ~0u;  // (a running motor takes the new strength)
         }
+    }
+    for (u32 i = 0; i < PAD_CHANMAX; i++) {
+        u32 cmd = i == 0 && preview ? PAD_MOTOR_RUMBLE : s_rumbleWant[i];
+        if (strength == 0 && cmd == PAD_MOTOR_RUMBLE) cmd = PAD_MOTOR_STOP;
+        if (cmd != s_rumbleSent[i]) {
+            s_rumbleSent[i] = cmd;
+            PADControlMotor(i, cmd);
+        }
+    }
 }
 
 // Port 1 follows the controller in use: one on no port that has a button pressed (or a trigger
@@ -612,6 +647,20 @@ void rumble(int chan, u32 cmd) {
     }
     s_rumbleWant[chan] = cmd;
     if (JoystickAccess joy; joy) applyRumble();  // else at the next poll
+}
+
+// The Vibration row changed: a quarter second of rumble at the new strength (none at 0%). The menu
+// calls menuFrame every frame to end it (the game, paused in the menu, polls no controllers then).
+void previewRumble() {
+    if (!s_pads) return;  // (no controllers yet)
+    s_rumblePreviewEndTb = tbNow() + kTbClock / 4;
+    if (JoystickAccess joy; joy) applyRumble();
+}
+
+void menuFrame() {
+    setGrab(false);  // (the menu has the mouse: kbmApply keeps it in the window again in play)
+    if (!s_rumblePreviewEndTb) return;
+    if (JoystickAccess joy; joy) applyRumble();
 }
 
 namespace {
@@ -1123,6 +1172,7 @@ void setRelative(bool on) {
     if (SDL_Window* w = aurora_get_window()) SDL_SetWindowRelativeMouseMode(w, on);
 }
 
+
 // a stick count of the game's (signed, after its clamp's 15) from the movement waiting in acc
 int takeLook(float& acc) {
     const int c = int(std::clamp(std::lround(acc / kUnitsPerStick), -59l, 59l));
@@ -1198,6 +1248,7 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     if (applied == 2) {
         s_kbmActive = false;
         setRelative(false);
+        setGrab(false);
         return;
     }
     Inputs k[kKbmActionCount];
@@ -1250,6 +1301,7 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
     const bool codec = !play && codecOpen();
     const bool look = play && firstPersonAim() && !menu;
     setRelative(look && focus && s_kbmActive);
+    setGrab(st.confineMouse && play && !menu && focus && s_kbmActive);
     if (!look) s_lookX = s_lookY = 0.f;
     // the pause and codec keys act when pressed (not with Alt: Alt + Tab), and not for a press the
     // menu had (Esc closes it: still held after, it is no codec press)

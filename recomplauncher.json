@@ -279,6 +279,15 @@
       "defaults": { "pause_in_menu": "1" }
     },
     {
+      "id": "confine_mouse", "label": "Keep mouse in window", "group": "Game",
+      "help": "Playing with the keyboard and mouse, the pointer stays inside the game's window (not onto another monitor or a window behind the game). Menus, Alt + Tab and a controller let it go.",
+      "choices": [
+        { "label": "Off", "set": { "confine_mouse": "0" } },
+        { "label": "On", "set": { "confine_mouse": "1" } }
+      ],
+      "defaults": { "confine_mouse": "1" }
+    },
+    {
       "id": "vsync", "label": "V-Sync", "group": "Display",
       "help": "On: each frame waits for the display's refresh. Off: shown as soon as it is ready, without tearing where the system allows it. If the frame rate drops in fullscreen, try the other setting.",
       "choices": [
@@ -453,6 +462,12 @@
         { "label": "On", "set": { "invert_y": "1" } }
       ],
       "defaults": { "invert_y": "0" }
+    },
+    {
+      "id": "rumble_strength", "label": "Vibration", "group": "Controls",
+      "help": "Percent. How hard the controller rumbles: 100 is the usual strength, 200 the motors' full strength, 0 off.",
+      "slider": { "key": "rumble_strength", "min": 0, "max": 200, "step": 10, "format": "%d" },
+      "defaults": { "rumble_strength": "100" }
     },
     {
       "id": "cstick_sensitivity", "label": "C-stick sensitivity", "group": "Controls",

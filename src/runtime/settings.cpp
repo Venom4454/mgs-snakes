@@ -94,6 +94,8 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "show_fps") s.showFps = parseBool(value);
     else if (key == "vsync") s.vsync = parseBool(value);
     else if (key == "pause_in_menu") s.pauseInMenu = parseBool(value);
+    else if (key == "confine_mouse") s.confineMouse = parseBool(value);
+    else if (key == "rumble_strength") s.rumble = std::clamp(atoi(value.c_str()), 0, 200);
     else if (key == "ubershaders") s.ubershaders = parseBool(value);
     else if (key == "precompile_shaders") s.precompileShaders = parseBool(value);
     else if (key == "full_cpu_speed") s.fullCpuSpeed = parseBool(value);
@@ -302,17 +304,17 @@ std::string summary() {
     char b[4096];
     snprintf(b, sizeof b,
              "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d hdr=%d hdr_peak=%d hdr_paper=%d "
-             "show_fps=%d vsync=%d pause_in_menu=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d language=%s controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
+             "show_fps=%d vsync=%d pause_in_menu=%d confine_mouse=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d language=%s controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
-             "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d mouse_raw=%d aim_mouse=%d kbm_own=%d pad_own=%d trigger_quick=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_account=%s ra_notifications=%d ra_encore=%d",
+             "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d mouse_raw=%d aim_mouse=%d kbm_own=%d pad_own=%d trigger_quick=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d rumble_strength=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_account=%s ra_notifications=%d ra_encore=%d",
              s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.fullCpuSpeed, s.hudEdges,
-             s.tileMenus, s.gameDither, s.crtGamma, s.hdr, s.hdrPeak, s.hdrPaper, s.showFps, s.vsync, s.pauseInMenu, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc,
+             s.tileMenus, s.gameDither, s.crtGamma, s.hdr, s.hdrPeak, s.hdrPaper, s.showFps, s.vsync, s.pauseInMenu, s.confineMouse, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc,
              kLanguageNames[std::clamp(s.language, 0, kLanguageCount - 1)], s.controllerPort,
              kMantisCardNames[std::clamp(s.mantisCard, -1, kMantisCardCount - 2) + 1], kMantisSavesNames[std::clamp(s.mantisSaves, -1, 1) + 1], s.skipLogos,
              s.fastDisc, s.invincible, s.passTorture, s.infiniteAmmo, s.infiniteO2, s.infiniteGrip, s.noReload, s.stealthSuit, s.bandana,
              s.customTextures,
              s.prefetchTextures, s.texturesFolder.empty() ? "-" : s.texturesFolder.c_str(), s.buttonLayout ? "gamecube" : "mgs2",
-             keyboardLayoutName(s.keyboardLayout), lowerWeaponName(s.lowerWeapon), s.mouseSpeed, s.mouseRaw, s.aimMouse, ownKeys, ownButtons, s.triggerQuick, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, s.diagonalRun, gyroModeName(s.gyroMode),
+             keyboardLayoutName(s.keyboardLayout), lowerWeaponName(s.lowerWeapon), s.mouseSpeed, s.mouseRaw, s.aimMouse, ownKeys, ownButtons, s.triggerQuick, buttonPromptsName(s.buttonPrompts), s.stickDeadzone, s.stickSensitivity, stickCurveName(s.stickCurve), s.cStickDeadzone, s.cStickSensitivity, s.invertY, s.diagonalRun, s.rumble, gyroModeName(s.gyroMode),
              s.gyroButton.c_str(), s.gyroSpeedX, s.gyroSpeedY, s.gyroInvertY, s.touchControls, s.touchSize, s.touchOpacity,
              s.touchLayout.empty() ? "default" : "arranged", s.stateSlot, s.achievements, s.raUser.empty() ? "-" : "set",  // (no account name: players attach the log)
              s.raNotifications, s.raEncore);
@@ -360,6 +362,8 @@ bool save() {
     fprintf(f, "vsync=%d\n", s.vsync);
     fprintf(f, "# the game holds still while this menu is open in play\n");
     fprintf(f, "pause_in_menu=%d\n", s.pauseInMenu);
+    fprintf(f, "# keep the mouse inside the window in play with the keyboard and mouse: 1 on, 0 off\n");
+    fprintf(f, "confine_mouse=%d\n", s.confineMouse);
     fprintf(f, "# a generic shader draws objects whose own shader is still compiling (no pop-in)\n");
     fprintf(f, "ubershaders=%d\n", s.ubershaders);
     fprintf(f, "# every shader this PC has seen compiled before the game starts (0: start at once, shaders compile in play)\n");
@@ -471,6 +475,8 @@ bool save() {
     fprintf(f, "invert_y=%d\n", s.invertY);
     fprintf(f, "# a full push of the control stick runs at a diagonal too (0: walks there, as on a GameCube)\n");
     fprintf(f, "diagonal_run=%d\n", s.diagonalRun);
+    fprintf(f, "# vibration strength in percent: 0 off, 100 the usual, up to 200\n");
+    fprintf(f, "rumble_strength=%d\n", s.rumble);
     fprintf(f, "# gyro aiming in first-person view: 0 off, 1 always, 2 while the button is held, 3 the button toggles it, 4 off while held\n");
     fprintf(f, "gyro=%d\n", int(s.gyroMode));
     fprintf(f, "# SDL gamepad button name: misc3 / misc4 the Steam Deck's left / right stick touch, paddle1-4 R4 L4 R5 L5\n");
