@@ -119,6 +119,11 @@ struct Settings {
     // The game holds still while the port's menu is open in play (gx_bridge.cpp pauseWhileMenuOpen;
     // issue #27): no time passes for it, as on the console's own pause
     bool pauseInMenu = true;
+    // Keep the mouse in the window (issue #57): in play with the keyboard and mouse, the pointer stays
+    // inside the game's window (SDL's mouse grab), so it cannot wander to another monitor or click a
+    // window behind a borderless fullscreen one; menus, another window in front and the controller let
+    // it go (input.cpp kbmApply)
+    bool confineMouse = true;
     // V-Sync: each frame waits for the display's refresh (Aurora's Fifo present mode). Off (the
     // default): frames go out as soon as they are ready (Mailbox: no tearing where the system has
     // it, else Immediate); the game paces itself on the emulated retrace either way
@@ -242,6 +247,9 @@ struct Settings {
     // use the D-pad). On: each main stick goes from the circle to a square after the clamp, in the
     // same direction. Off: as on a GameCube.
     bool diagonalRun = true;
+    // Vibration strength in percent (issue #55): 0 off, 100 the strength the game's rumble had before
+    // (Aurora's half of the motors' range), up to 200 (the motors' full range). input.cpp applyRumble.
+    int rumble = 100;
     // Quick change on trigger taps (issue #35; input.cpp poll): in play the triggers' click (the
     // GameCube L / R button) does not reach the game, only the pull. The game quick-changes the item /
     // weapon on a short pull without the click and opens the window when the pull is held; the click
@@ -303,6 +311,9 @@ inline constexpr int kFpsChoices[] = {60, 90, 120, 144};
 // half drawn). Until a high frame rate mode is found for it (as Red Two's frame delta for
 // Rogue Leader), the retrace stays at 60 whatever the setting says (the setting is kept).
 inline constexpr bool kGameHighFps = false;
-inline int appliedFps(int fps) { return kGameHighFps ? fps : 60; }
+// The retrace rate the game runs at (hw.cpp viSetRate): 60 (59.94 Hz), or 50 for the European
+// release, whose game logic counts 50 frames a second (settings.cpp).
+int appliedFps(int fps);
+bool palTiming();  // the disc's release is built for 50 Hz (the European release)
 
 }  // namespace rt::settings

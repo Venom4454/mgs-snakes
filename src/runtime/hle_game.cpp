@@ -88,8 +88,9 @@ bool cinematicSkip() { return s_hide; }
 
 // Applies s_fast and s_mute (after a change).
 void bootApply() {
-    const double speed = s_fast ? kSkipHz * 1001.0 / 60000.0 : 1.0;
-    viSetRate(s_fast ? kSkipHz : settings::appliedFps(settings::get().fps));
+    const int normal = settings::appliedFps(settings::get().fps);
+    const double speed = s_fast ? kSkipHz / (normal == 60 ? 60000.0 / 1001.0 : double(normal)) : 1.0;
+    viSetRate(s_fast ? kSkipHz : normal);
     setAudioSpeed(speed, s_mute);
     setDvdBoost(speed);
 }

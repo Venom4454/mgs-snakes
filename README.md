@@ -12,7 +12,9 @@ translated to C++ ahead of time and runs on a native runtime that stands in for 
 hardware. **No game data is included**: you need your own disc images of the game, discs 1 and 2
 of the same release - USA (`GGSEA4`), Europe (`GGSPA4`) or Japan (`GGSJA4`), revision 0; RVZ,
 ISO/GCM (NKit ISOs too), WIA or GCZ - for the downloads as for your own build. Each release's code
-is recompiled from its own discs, so all three run as they are, with their own saves.
+is recompiled from its own discs, so all three run as they are, with their own saves. The European
+release runs at 50 frames a second, as on a PAL console: its game timing is built for 50 Hz (at 60
+it ran 1.2 times too fast).
 
 **Downloads**: Windows (zip), Linux / Steam Deck (AppImage), macOS (Apple Silicon, zip) and
 Android (APK, experimental) builds are on the [Releases](../../releases) page. They contain the
@@ -75,7 +77,9 @@ the quick ones: resume, the save state slot, save and load.
   against a wall they peek around its corner. Snake
   runs at a diagonal too: the original walks when the stick is pushed fully to a diagonal (Run on
   diagonals in the menu turns that back on). Button prompts (pause screen, codec, incoming calls,
-  the torture) show your controller's buttons or your keys.
+  the torture) show your controller's buttons or your keys. Vibration goes from off to 200% (100% is
+  the usual strength), and with the keyboard and mouse the pointer stays inside the game's window
+  in play (GAME > "Keep mouse in window").
 - **Psycho Mantis.** Move the controller to port 2, 3 or 4 from the menu, and choose which games
   he finds on your memory card and how many saves he counts. The menu also has Meryl's codec
   frequency, for anyone without the case's back.
@@ -85,7 +89,9 @@ the quick ones: resume, the save state slot, save and load.
   ask first.
 - **Texture packs.** Dolphin's packs work as they are (their `GGSEA4` folder goes in `textures`
   next to the saves; `GGSPA4`, `GGSJA4` or `GGS` too), and the menu can import the ones in
-  Dolphin's folder. A pack made for one release also works on the others.
+  Dolphin's folder. A pack made for one release also works on the others. Images saved without
+  mipmaps get them built as they load, so the pack's textures stay smooth in the distance and
+  anisotropic filtering applies to them.
 - **Mods.** Gecko and Action Replay codes as Dolphin runs them (`codes.ini` next to the saves, or
   imported from Dolphin; MODS switches them), including codes that change the game's code: the
   functions they change run in an interpreter, the rest stays recompiled. File mods replace the

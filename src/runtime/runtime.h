@@ -274,6 +274,8 @@ namespace input {
 void init(bool pads);  // pads: Aurora PAD (after the window exists); false = R2_INPUT script only
 void poll();  // once per frame: Aurora pads/keyboard -> SI controller state
 void rumble(int chan, u32 cmd);  // SI motor bits: 0 stop, 1 rumble, 2 hard stop
+void previewRumble();  // the Vibration setting changed: a short rumble at its strength
+void menuFrame();      // every frame the port's menu draws: ends that rumble, lets the mouse leave the window
 // the MGS2 button layout's View: the codec (the game's Start + A), sent for a moment (gfx/menu.cpp)
 void codecPress();
 // the pause screen opened or closed (the game's Start + B), sent for a moment (the touch controls' PAUSE)
