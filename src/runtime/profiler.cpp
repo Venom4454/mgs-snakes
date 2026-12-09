@@ -11,6 +11,17 @@
 #include <windows.h>
 #include <dbghelp.h>
 #endif
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <cxxabi.h>
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <pthread.h>
+#include <ucontext.h>
+#define R2_STALL_SAMPLES_SIGNAL 1  // (stall reports with the game thread's stack: see stallWatchdog)
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -234,8 +245,101 @@ void stallReport(const std::vector<StallSample>& samples, double ms, bool ongoin
 }
 
 #else
-// Linux: no host stack samples (the stall is reported with its length and the level)
 std::atomic<u64> s_lastPresent{0};
+#ifdef R2_STALL_SAMPLES_SIGNAL
+// Linux (issue #61: stalls of 1-4 s that the log could not explain): the watchdog sends the game thread
+// a signal; its handler records the interrupted function and its callers (backtrace: libgcc's unwinder,
+// loaded at diagStart, so the handler allocates nothing) and the watchdog names them afterwards -
+// dladdr: the program is linked -rdynamic, so its functions have names; elsewhere library + offset.
+constexpr int kStallDepth = 14;
+struct StallSample {
+    u64 f[kStallDepth];
+};
+pthread_t s_gameThread{};
+int s_sampleSig = 0;
+StallSample s_sigSample{};
+std::atomic<int> s_sigDone{0};
+
+void sampleHandler(int, siginfo_t*, void* ucv) {
+    const int saved = errno;
+    void* frames[kStallDepth + 8];
+    const int n = backtrace(frames, kStallDepth + 8);
+    u64 pc = 0;
+    const auto* uc = static_cast<const ucontext_t*>(ucv);
+#if defined(__x86_64__)
+    pc = u64(uc->uc_mcontext.gregs[REG_RIP]);
+#elif defined(__aarch64__)
+    pc = u64(uc->uc_mcontext.pc);
+#endif
+    StallSample smp{};
+    int at = 0;
+    if (pc) smp.f[at++] = pc;
+    // the interrupted frame comes after the signal's own (this handler, the kernel's return path):
+    // its callers follow it
+    for (int i = 0; i < n; i++)
+        if (u64(frames[i]) == pc) {
+            for (int j = i + 1; j < n && at < kStallDepth; j++) smp.f[at++] = u64(frames[j]);
+            break;
+        }
+    s_sigSample = smp;
+    s_sigDone.store(1, std::memory_order_release);
+    errno = saved;
+}
+
+bool sampleStack(StallSample& out) {
+    s_sigDone.store(0, std::memory_order_relaxed);
+    if (!s_sampleSig || pthread_kill(s_gameThread, s_sampleSig) != 0) return false;
+    for (int i = 0; i < 100; i++) {  // (10 ms at most)
+        if (s_sigDone.load(std::memory_order_acquire)) {
+            out = s_sigSample;
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    return false;
+}
+
+const std::string& frameName(u64 a) {
+    static std::unordered_map<u64, std::string> names;
+    if (auto it = names.find(a); it != names.end()) return it->second;
+    Dl_info di{};
+    char b[512];
+    if (!dladdr(reinterpret_cast<void*>(a), &di) || !di.dli_fname) {
+        snprintf(b, sizeof b, "?%llx", (unsigned long long)a);
+    } else if (di.dli_sname) {
+        int status = 0;
+        char* dm = abi::__cxa_demangle(di.dli_sname, nullptr, nullptr, &status);
+        snprintf(b, sizeof b, "%s", status == 0 && dm ? dm : di.dli_sname);
+        free(dm);
+    } else {
+        const char* lib = strrchr(di.dli_fname, '/');
+        snprintf(b, sizeof b, "%s+%llx", lib ? lib + 1 : di.dli_fname, (unsigned long long)(a - u64(di.dli_fbase)));
+    }
+    return names.emplace(a, b).first->second;
+}
+
+void stallReport(const std::vector<StallSample>& samples, double ms, bool ongoing) {
+    std::unordered_map<std::string, u32> byChain;
+    for (const StallSample& smp : samples) {
+        std::string label;
+        int shown = 0;
+        for (int i = 0; i < kStallDepth && smp.f[i]; i++) {
+            const std::string& name = frameName(smp.f[i]);
+            if (i > 0 && (name == "memcpy" || name == "memmove" || name == "memset")) continue;
+            if (!label.empty()) label += " <- ";
+            label += name;
+            if (++shown == 8) break;
+        }
+        byChain[label]++;
+    }
+    std::vector<std::pair<std::string, u32>> v(byChain.begin(), byChain.end());
+    std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second > b.second; });
+    logf("stall", "%s %.0f ms without a new frame (level %u); the game thread in %zu samples:",
+         ongoing ? "still waiting:" : "frames again after", ms, levelByte(), samples.size());
+    for (size_t i = 0; i < v.size() && i < 4; i++)
+        logf("stall", "  %3.0f%%  %s", 100.0 * v[i].second / double(samples.size()), v[i].first.c_str());
+}
+#endif
 #endif
 
 #ifdef _WIN32
@@ -260,6 +364,10 @@ void stallWatchdog(HANDLE thread) {
             }
         }
         const u64 next = s_lastPresent.load(std::memory_order_relaxed);
+        if (!next) {  // (the menu paused the game: diagPause stored 0 - no frame came, nothing to measure)
+            logf("stall", "the game paused (the menu) after %.0f ms without a new frame", double(tbNow() - last) * 1000.0 / double(kTbClock));
+            continue;
+        }
         if (!samples.empty()) stallReport(samples, double(next - last) * 1000.0 / double(kTbClock), false);
     }
 }
@@ -271,16 +379,38 @@ void stallWatchdog() {
         const u64 last = s_lastPresent.load(std::memory_order_relaxed);
         if (!last || tbNow() - last < kStall) continue;
         u64 reported = last;
+#ifdef R2_STALL_SAMPLES_SIGNAL
+        std::vector<StallSample> samples;
+#endif
         while (s_lastPresent.load(std::memory_order_relaxed) == last) {
+#ifdef R2_STALL_SAMPLES_SIGNAL
+            StallSample smp{};
+            if (sampleStack(smp)) samples.push_back(smp);
+#endif
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
             const u64 now = tbNow();
             if (now - reported >= kInterim && s_lastPresent.load(std::memory_order_relaxed) == last) {
+#ifdef R2_STALL_SAMPLES_SIGNAL
+                stallReport(samples, double(now - last) * 1000.0 / double(kTbClock), true);
+                samples.clear();
+#else
                 logf("stall", "still waiting: %.0f ms without a new frame (level %u)", double(now - last) * 1000.0 / double(kTbClock),
                      levelByte());
+#endif
                 reported = now;
             }
         }
         const u64 next = s_lastPresent.load(std::memory_order_relaxed);
+        if (!next) {  // (the menu paused the game: diagPause stored 0; before, next - last wrapped around)
+            logf("stall", "the game paused (the menu) after %.0f ms without a new frame", double(tbNow() - last) * 1000.0 / double(kTbClock));
+            continue;
+        }
+#ifdef R2_STALL_SAMPLES_SIGNAL
+        if (!samples.empty()) {
+            stallReport(samples, double(next - last) * 1000.0 / double(kTbClock), false);
+            continue;
+        }
+#endif
         logf("stall", "frames again after %.0f ms without a new frame (level %u)", double(next - last) * 1000.0 / double(kTbClock),
              levelByte());
     }
@@ -323,12 +453,32 @@ void diagStart() {
 #ifdef _WIN32
     std::thread(stallWatchdog, gameThreadHandle()).detach();
 #else
+#ifdef R2_STALL_SAMPLES_SIGNAL
+    // (called on the game thread) the stall samples' signal: one of the real-time ones, not used elsewhere
+    {
+        void* warm[4];
+        backtrace(warm, 4);  // (loads libgcc's unwinder now: the signal handler must not)
+        s_gameThread = pthread_self();
+        struct sigaction sa{};
+        sa.sa_sigaction = sampleHandler;
+        sa.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigemptyset(&sa.sa_mask);
+        const int sig = SIGRTMIN + 7;
+        if (sig <= SIGRTMAX && sigaction(sig, &sa, nullptr) == 0) s_sampleSig = sig;
+    }
+#endif
     std::thread(stallWatchdog).detach();
 #endif
 }
 
+void perfLog(const PerfWindow& w, u64 now, const char* note);
+
 void diagPause(bool paused) {
     if (paused) {
+        // the window so far, up to its last frame (a window restarts when the game goes on: before,
+        // the seconds before the pause were never logged - issue #47's log lost 30 s of play to F1)
+        if (s_perf.start && s_perf.frames && s_perf.last - s_perf.start >= 5 * kTbClock) perfLog(s_perf, s_perf.last, " (to the pause)");
+        s_perf.start = 0;
         s_lastPresent.store(0, std::memory_order_relaxed);  // (the watchdog waits for the next frame)
     } else {
         const u64 now = tbNow();
@@ -337,9 +487,26 @@ void diagPause(bool paused) {
     }
 }
 
+// R2_STALL_TEST=<seconds> (tests): the game thread stops for 1.5 s once, that long after its first
+// frame, here - a stall report should name this function
+__attribute__((noinline)) void stallTestPause() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+}
+
 void diagFramePresented(u32 draws, u64 presentTb) {
     const u64 now = tbNow();
     s_lastPresent.store(now, std::memory_order_relaxed);
+    static const double stallTestAt = getenv("R2_STALL_TEST") ? atof(getenv("R2_STALL_TEST")) : 0.0;
+    static u64 firstTb = 0;
+    if (!firstTb) firstTb = now;
+    if (stallTestAt > 0 && double(now - firstTb) >= stallTestAt * double(kTbClock)) {
+        static bool done = false;
+        if (!done) {
+            done = true;
+            logf("stall", "test: the game thread stops for 1.5 s (R2_STALL_TEST)");
+            stallTestPause();
+        }
+    }
     PerfWindow& w = s_perf;
     if (!w.start) {
         perfWindowStart(w, now);
@@ -353,6 +520,12 @@ void diagFramePresented(u32 draws, u64 presentTb) {
     w.draws += draws;
     w.present += presentTb;
     if (now - w.start < 30 * kTbClock) return;
+    perfLog(w, now, "");
+    perfWindowStart(w, now);
+}
+
+// The perf line for window w ending at now (for a pause: its last frame); note: what ended it early
+void perfLog(const PerfWindow& w, u64 now, const char* note) {
     const double secs = double(now - w.start) / double(kTbClock);
     const double busy = 100.0 * (1.0 - double(g_idleTb - w.idleAtStart) / double(now - w.start));
     const double frames = double(std::max<u64>(w.frames, 1));
@@ -362,15 +535,14 @@ void diagFramePresented(u32 draws, u64 presentTb) {
     aurora_get_present_timing(&presents, &acquire, &present);
     const u64 shown = presents - w.presentsAtStart;
     const double displayMs = shown ? double(acquire + present - w.displayNsAtStart) / 1e6 / double(shown) : 0.0;
-    logf("perf", "%.0f s: %.1f fps at %.0f Hz, %llu frames over %.1f ms, longest %.0f ms, %llu draws/frame, game thread "
+    logf("perf", "%.0f s%s: %.1f fps at %.0f Hz, %llu frames over %.1f ms, longest %.0f ms, %llu draws/frame, game thread "
                  "busy %.0f%% (presenting %.1f ms/frame, waiting for the renderer %.1f ms/frame), renderer waiting for "
                  "the display %.1f ms/present (%s), level %u, %s",
-         secs, double(w.frames) / secs, viRate(), (unsigned long long)w.slow, 1500.0 / viRate(),
+         secs, note, double(w.frames) / secs, viRate(), (unsigned long long)w.slow, 1500.0 / viRate(),
          double(w.longest) * 1000.0 / double(kTbClock), (unsigned long long)(w.draws / std::max<u64>(w.frames, 1)),
          std::clamp(busy, 0.0, 100.0), double(w.present) * 1000.0 / double(kTbClock) / frames,
          double(g_auroraWaitTb - w.auroraWaitAtStart) * 1000.0 / double(kTbClock) / frames, displayMs,
          presentModeName(aurora_get_present_mode()), levelByte(), audio::perfText().c_str());
-    perfWindowStart(w, now);
 }
 
 void profilerStart() {

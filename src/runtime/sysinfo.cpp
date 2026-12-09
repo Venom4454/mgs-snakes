@@ -249,7 +249,92 @@ void logDisplay() {
     if (!full) snprintf(kind, sizeof kind, "windowed");
     else if (!fm) snprintf(kind, sizeof kind, "fullscreen (borderless, over the desktop)");
     else snprintf(kind, sizeof kind, "fullscreen (exclusive, %dx%d at %.2f Hz)", fm->w, fm->h, double(fm->refresh_rate));
-    logf("display", "window %dx%d (%dx%d pixels), %s; V-Sync %s", ww, wh, pw, ph, kind, settings::get().vsync ? "on" : "off");
+    const int vs = settings::get().vsync;
+    logf("display", "window %dx%d (%dx%d pixels), %s; V-Sync %s%s", ww, wh, pw, ph, kind, vsyncOn() ? "on" : "off",
+         vs < 0 ? " (setting Auto)" : "");
+}
+
+#ifdef _WIN32
+namespace {
+int s_cross = -1;              // framesCrossGpus' answer (-1: not asked yet)
+SDL_DisplayID s_crossFor = 0;  // for the window on this display (0: before the window)
+
+std::string adapterName(IDXGIAdapter1* a) {
+    DXGI_ADAPTER_DESC1 d{};
+    a->GetDesc1(&d);
+    char name[256];
+    WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, sizeof name, nullptr, nullptr);
+    return name;
+}
+
+// The adapter's outputs: has it one on that monitor (or any, without a monitor)?
+bool drives(IDXGIAdapter1* a, HMONITOR mon) {
+    IDXGIOutput* o = nullptr;
+    bool found = false;
+    for (UINT i = 0; !found && a->EnumOutputs(i, &o) != DXGI_ERROR_NOT_FOUND; i++) {
+        DXGI_OUTPUT_DESC od{};
+        if (SUCCEEDED(o->GetDesc(&od))) found = !mon || od.Monitor == mon;
+        o->Release();
+    }
+    return found;
+}
+}  // namespace
+#endif
+
+bool framesCrossGpus() {
+#ifdef _WIN32
+    SDL_Window* w = aurora_get_window();
+    const SDL_DisplayID id = w ? SDL_GetDisplayForWindow(w) : 0;
+    if (s_cross >= 0 && id == s_crossFor) return s_cross > 0;
+    HMONITOR mon = nullptr;
+    if (w)
+        if (void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr))
+            mon = MonitorFromWindow(static_cast<HWND>(hwnd), MONITOR_DEFAULTTONEAREST);
+    IDXGIFactory6* f6 = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory6), reinterpret_cast<void**>(&f6)))) return false;
+    IDXGIAdapter1* render = nullptr;  // the adapter Aurora asks for (high performance)
+    // R2_CROSS_TEST=1 (tests): the low-power adapter taken as the one rendering, to see the check
+    // find another adapter driving the display on a desktop
+    static const bool lowPowerTest = envFlag("R2_CROSS_TEST");
+    f6->EnumAdapterByGpuPreference(0, lowPowerTest ? DXGI_GPU_PREFERENCE_MINIMUM_POWER : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+                                   __uuidof(IDXGIAdapter1), reinterpret_cast<void**>(&render));
+    bool cross = false;
+    std::string why;
+    if (render && !drives(render, mon)) {
+        // another hardware adapter drives that monitor (none: a remote or virtual display - not said)
+        IDXGIAdapter1* a = nullptr;
+        for (UINT i = 0; !cross && f6->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; i++) {
+            DXGI_ADAPTER_DESC1 d{};
+            a->GetDesc1(&d);
+            if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && drives(a, mon)) {
+                cross = true;
+                why = "the display is driven by " + adapterName(a) + " while the game renders on " + adapterName(render);
+            }
+            a->Release();
+        }
+    }
+    if (render) render->Release();
+    f6->Release();
+    const bool changed = s_cross != int(cross);
+    s_cross = int(cross);
+    s_crossFor = id;
+    if (changed && (cross || id)) {
+        static int lines = 0;
+        if (lines++ < 10)
+            logf("display", "%s%s", cross ? why.c_str() : "the display is driven by the adapter the game renders on",
+                 settings::get().vsync < 0 ? (cross ? ": V-Sync on (setting Auto: every frame crosses between the two)"
+                                                    : ": V-Sync off (setting Auto)")
+                                           : "");
+    }
+    return cross;
+#else
+    return false;
+#endif
+}
+
+bool vsyncOn() {
+    const int v = settings::get().vsync;
+    return v > 0 || (v < 0 && framesCrossGpus());
 }
 
 }  // namespace rt::sysinfo
