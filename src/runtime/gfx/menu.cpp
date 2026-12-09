@@ -246,7 +246,8 @@ bool padTest() {
     return on;
 }
 
-// GAME first (the user, 2026-11-26): start / reset, the discs, updates, quit - the top of DISPLAY
+// GAME first (the user, 2026-11-26): start / reset, the discs, updates, Buy Me a Coffee (in the
+// launcher), quit - the top of DISPLAY
 // before - and the gameplay settings (the GAMEPLAY tab before). DISPLAY keeps the screen and
 // performance. R2_MENU_SECTION: GAME 0, DISPLAY 1, AUDIO 2, CONTROLS 3, CHEATS 4, ACHIEVEMENTS 5, MODS 6.
 enum Section { Game, Display, Audio, Controls, Cheats, Achievements, Mods, SectionCount };
@@ -1216,6 +1217,9 @@ void openUrl(const std::string& url) {
     else logf("menu", "opened %s", url.c_str());
 }
 
+// the launcher's GAME > Buy Me a Coffee: the project's support page (the README's badge)
+constexpr const char* kSupportUrl = "https://buymeacoffee.com/rengar";
+
 bool s_confirmUpdateRestart = false;
 
 void restartIntoUpdate() {
@@ -1504,6 +1508,12 @@ void pageGame(settings::Settings& s) {
         if (toggleRow("Discord Rich Presence", s.discordPresence, help.c_str())) s_changed = true;
     }
 #endif
+    if (s_launcher && buttonRow("Buy Me a Coffee", "SUPPORT",
+                                "Twin Snakes Recomp is free. To support its development, this opens its Buy Me a Coffee "
+                                "page in your browser.")) {
+        logf("menu", "launcher: opening Buy Me a Coffee");
+        openUrl(kSupportUrl);
+    }
     if (confirmRow("Quit to desktop", "QUIT", "PRESS AGAIN: QUIT", s_confirmQuit,
                    "Close Twin Snakes Recomp. What the game saved to its memory card and your save states are kept; progress since the "
                    "last save is not.")) {
