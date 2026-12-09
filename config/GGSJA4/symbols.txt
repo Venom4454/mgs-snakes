@@ -104,6 +104,7 @@
 7F0A42F4 TortureUpdate           # USA 7F0A41E4: code 7F0A41E4+0 -> 7F0A42F4+0 (order-diff, aligned 0.99)
 7F04E19C MantisReadCard          # USA 7F04E08C: code 7F04E08C+0 -> 7F04E19C+0 (order-diff, aligned 1.00)
 8055774E FirstPersonYaw          # USA 8055774E: data exact (11 of 11 votes)
+7F0218D4 TextLayout              # USA 7F0218D4: code 7F0218D4+0 -> 7F0218D4+0 (unique, same)
 7F2926C8 FirstPersonView         # USA 7F292570: code 7F292570+0 -> 7F2926C8+0 (unique, same)
 # The alert phase (the status record + 0x13E: 0 sneaking, 1 alert, 2 evasion, 3 caution), run every frame by
 # 7F17176C (r3 = the alert manager 805724C0, +0x20 the alert level: 1024 or more starts an alert). The radar's

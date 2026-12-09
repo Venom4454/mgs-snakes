@@ -424,6 +424,11 @@ void buttonIconsNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes) {
     }
 }
 
+// The controller button (SDL) the GameCube's A, B, X or Y (0-3) is bound to on port 1 (game_text.cpp)
+int gameButtonFace(int which) {
+    return which >= 0 && which < 4 ? int(boundFace(kIcons[size_t(which)])) : -1;
+}
+
 int buttonPromptStyle() {
     return settings::get().buttonPrompts == settings::ButtonPrompts::GameCube ? -1 : int(currentStyle());
 }
