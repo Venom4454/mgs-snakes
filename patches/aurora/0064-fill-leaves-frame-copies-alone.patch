@@ -1,0 +1,43 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 710c237..6e08821 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -592,6 +592,24 @@ bool kept_image_recently(const void* tex) noexcept {
+          });
+ }
+ 
++// The draw reads a copy of the whole frame (a texture copy at least 3/4 of the viewport each way).
++bool reads_frame_copy() noexcept {
++  const auto& s = g_gxState;
++  const auto& vp = s.logicalViewport;
++  for (u32 i = 0; i < s.numTevStages && i < s.tevStages.size(); ++i) {
++    const auto map = static_cast<u32>(s.tevStages[i].texMapId);
++    if (map >= GX_MAX_TEXMAP || !stage_reads_texture(s.tevStages[i])) {
++      continue;
++    }
++    const auto& obj = s.loadedTextures[map];
++    if (obj.data != nullptr && s.copyTextures.contains(obj.data) &&
++        static_cast<float>(obj.width()) >= vp.width * 0.75f && static_cast<float>(obj.height()) >= vp.height * 0.75f) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ bool whole_frame_picture(float minY, float maxY, u32 vtxCount) noexcept {
+   if (minY > -0.95f || maxY < 0.95f || vtxCount > 4 || frame_has_scene()) {
+     return false;
+@@ -1481,8 +1499,11 @@ ProjScale widescreen_scale(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxS
+     note_perspective_draw();
+     ProjScale ps = perspective_scale(k, v);
+     // letterbox fill: the band between the bars to the whole height (z times taller and as many times
+-    // wider: nothing stretched, the widened sides opening up), its middle to the screen's
+-    if (k > 1.f && fill_zoom_active()) {
++    // wider: nothing stretched, the widened sides opening up), its middle to the screen's. Not a
++    // quad laying a copy of the frame back over it (The Twin Snakes' intro draws its frame copy
++    // through a perspective quad for its look): the copy holds the zoomed picture already, and
++    // zoomed again it lay larger and off to one side over the scene, a second picture of it.
++    if (k > 1.f && fill_zoom_active() && !reads_frame_copy()) {
+       const float z = 2.f / (sBandTop - sBandBottom), c = (sBandTop + sBandBottom) * 0.5f;
+       ps.x *= z;
+       ps.xAdd *= z;
