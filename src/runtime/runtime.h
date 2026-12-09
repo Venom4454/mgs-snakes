@@ -49,6 +49,8 @@ u8* physPtr(u32 phys, u32 len);
 // game_text.cpp: guest memory the port keeps below arena high for rewritten game texts (main.cpp sets it)
 inline constexpr u32 kTextScratchSize = 0x4000;
 extern u32 g_textScratch;
+// game_text.cpp: each texture bound (gfx/gx_bridge.cpp): an HD version of a help picture a texture pack lacks
+void gameTextNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes);
 
 // --- VM region (vm.cpp) ---------------------------------------------------------------
 void vmFlushAll();
