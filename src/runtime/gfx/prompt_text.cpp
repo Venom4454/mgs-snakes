@@ -26,6 +26,13 @@
 // the pause screen "PRESS [pause key] TO EXIT", the codec "PRESS [codec key] TO EXIT", the call "PUSH
 // [codec key]", the torture "REGAIN STRENGTH --- [weapon]" / "SURRENDER --- [codec key]" - layout A:
 // Tab, Esc, U; layout B: 2, Tab, the left click.
+// - The menus' legend (the load and save screens, the options, ...): "A Button =" before OK and "B
+//   Button =" before EXIT (C8 72x14 each; OK and EXIT are pictures of their own). In the menus the
+//   MGS2 layout confirms with the bottom face button and goes back with the right one; the GameCube
+//   layout with the buttons the game's A and B are bound to (B: the left face button by default). The
+//   letter becomes that button - a PlayStation symbol, or Xbox's letter where it is not the game's
+//   own - and with the keyboard "[ENTER] =" / "[BKSP] =" (the menus' keys). With every controller
+//   style and layout, not only the MGS2 layout's (legendSpec).
 #include "../ctx.h"
 #include "../runtime.h"
 #include "../settings.h"
@@ -34,6 +41,8 @@
 
 #include <xxhash.h>
 
+#include <SDL3/SDL_gamepad.h>
+#include <aurora/pad.hpp>
 #include <dolphin/gx/GXEnum.h>
 #include <dolphin/gx/GXStruct.h>
 #include <aurora/texture.hpp>
@@ -75,6 +84,7 @@ struct Prompt {
     int kbCount = 0;
     KeyRole kbRole = kRolePause;
     float glyphTop = 0.f, glyphH = 0.f;
+    char menuButton = 0;  // the menus' legend: the game's button it names ('A' / 'B'; legendSpec)
 };
 // word columns measured on the texture pack's 4x redraws (pause: PRESS 4-44, START 49-88, BUTTON
 // 119-168, TO EXIT 174-221; codec: 2-42, 47-87, 117-167, 172-220; call: PUSH 2-71, BUTTON 221-327)
@@ -92,11 +102,38 @@ constexpr Prompt kPrompts[] = {
      {{0, 80}, {kIcon, 0}}, 2, kRoleCodec, 1.75f, 10.5f},
     // Ocelot's torture: the icons redrawn in place
     {0xb7b7856369c1f517ull, 170, 42, 14, {}, 0, false, "torture", true},
+    // the menus' legend: "A Button =" (A at columns 5-11, Button 17-56, = 60-68) and "B Button =" (B at
+    // 6-12): the letter's columns 0-13 become the button; keyboard: "[key] =" (right-aligned: the = stays
+    // before OK / EXIT)
+    {0x7c78ac9729b3e3f6ull, 72, 14, 9, {{kIcon, 14}, {14, 72}}, 2, true, "menu legend (A)", false,
+     {{kIcon, 0}, {56, 72}}, 2, kRolePause, 2.25f, 9.5f, 'A'},
+    {0x071fb435fa6699ffull, 72, 14, 9, {{kIcon, 14}, {14, 72}}, 2, true, "menu legend (B)", false,
+     {{kIcon, 0}, {56, 72}}, 2, kRolePause, 2.25f, 9.5f, 'B'},
 };
+
+// What replaces a legend's letter: -1 nothing (the game's own), 10 + face a PlayStation symbol, 20 +
+// face an Xbox letter (faces as SDL numbers them: 0 bottom, 1 right, 2 left, 3 top), 30 the keyboard's
+// key cap. The menus' buttons: as game_text.cpp names them (controlName with menu).
+int legendSpec(char game) {
+    if (input::kbmPromptsInUse()) return 30;
+    const int style = buttonPromptStyle();
+    if (style < 0) return -1;
+    int face;
+    if (input::mgs2LayoutInUse())
+        face = game == 'A' ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST;
+    else if (aurora::pad::port_controller(0))
+        face = gameButtonFace(game == 'A' ? 0 : 1);
+    else
+        return -1;
+    if (face < 0 || face > 3) return -1;
+    if (style == 1) return 10 + face;
+    static constexpr char kXbox[4] = {'A', 'B', 'X', 'Y'};
+    return kXbox[face] == game ? -1 : 20 + face;
+}
 
 // whether the prompt shows an icon in this style (keyboard: every prompt, a key cap)
 bool hasIcon(const Prompt& p, int style) {
-    if (p.box || style >= kStyleKbA) return true;
+    if (p.box || p.menuButton || style >= kStyleKbA) return true;
     for (int i = 0; i < p.segCount; i++)
         if (p.segs[i].from == kIcon) return true;
     return false;
@@ -353,6 +390,53 @@ std::vector<u8> drawKeyIcon(const KeyIcon& k, u32 w, u32 h, u32 s, float top, fl
     return out;
 }
 
+// A legend's face button (legendSpec 10-23) as ink for the tinted pictures: w x h texture pixels, s
+// pixels per texture pixel, centered at column cx over the capitals' rows (top, capH tall), strokes as
+// thick as the font's; white with the coverage as alpha.
+std::vector<u8> drawFaceIcon(int spec, u32 w, u32 h, u32 s, float cx, float top, float capH) {
+    const float cy = top + capH * 0.5f, t = capH * 0.1f;  // (half the stroke)
+    const int face = spec % 10;
+    auto inside = [&](float x, float y) {
+        if (spec >= 20) {  // Xbox's letter on the key caps' grid, the capitals' height
+            static constexpr char kLetters[4] = {'A', 'B', 'X', 'Y'};
+            const float u = (capH - 2.f * t) / 6.f, x0 = cx - 2.5f * u, y0 = top + t;
+            for (const auto& line : glyphLines(kLetters[face]))
+                for (size_t j = 2; j + 1 < line.size(); j += 2)
+                    if (segDist(x, y, x0 + line[j - 2] * u, y0 + line[j - 1] * u, x0 + line[j] * u, y0 + line[j + 1] * u) <= t) return true;
+            return false;
+        }
+        const float r = capH * 0.5f - t;  // (the outline's middle)
+        switch (face) {
+        case 0:  // cross
+            return segDist(x, y, cx - r * 0.85f, cy - r * 0.85f, cx + r * 0.85f, cy + r * 0.85f) <= t ||
+                   segDist(x, y, cx + r * 0.85f, cy - r * 0.85f, cx - r * 0.85f, cy + r * 0.85f) <= t;
+        case 1:  // circle
+            return std::fabs(std::sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) - r) <= t;
+        case 2: {  // square
+            const float m = std::max(std::fabs(x - cx), std::fabs(y - cy));
+            return std::fabs(m - r * 0.9f) <= t;
+        }
+        default: {  // triangle, its point up
+            const float ax = cx, ay = cy - r, bx = cx - r * 1.1f, by = cy + r * 0.85f, qx = cx + r * 1.1f;
+            return segDist(x, y, ax, ay, bx, by) <= t || segDist(x, y, ax, ay, qx, by) <= t || segDist(x, y, bx, by, qx, by) <= t;
+        }
+        }
+    };
+    constexpr int ss = 4;
+    std::vector<u8> out(size_t(w) * s * h * s * 4);
+    for (u32 py = 0; py < h * s; py++)
+        for (u32 px = 0; px < w * s; px++) {
+            int n = 0;
+            for (int j = 0; j < ss; j++)
+                for (int i = 0; i < ss; i++)
+                    n += inside((float(px) + (float(i) + 0.5f) / ss) / float(s), (float(py) + (float(j) + 0.5f) / ss) / float(s));
+            u8* o = &out[(size_t(py) * w * s + px) * 4];
+            o[0] = o[1] = o[2] = 255;
+            o[3] = u8(n * 255 / (ss * ss));
+        }
+    return out;
+}
+
 // --- the torture box ---------------------------------------------------------------------------
 // Texture pixels of 170x42 (measured on the texture pack's 4x redraw): the A circles x 145-158, y 3-16
 // and 25-38; line 1's dashes end at 142.5, line 2's at 101.5 (then START 105-131 above the dot, "+"
@@ -567,14 +651,33 @@ bool ddsRead(void* user, const char* path, std::vector<uint8_t>& out) {
 // the prompt's columns in this style, and its icon drawn s pixels per texture pixel (white with alpha;
 // empty: none)
 Layout layoutFor(const Prompt& p, int style, u32 s, std::vector<u8>& icon, u32& iconW) {
+    iconW = 0;
+    icon.clear();
     Layout l{};
     l.right = p.right;
     l.w = int(p.w);
+    if (p.menuButton) {  // the legend: its button (style = legendSpec)
+        const bool cap = style == 30;
+        const Seg* segs = cap ? p.kbSegs : p.segs;
+        l.count = cap ? p.kbCount : p.segCount;
+        for (int i = 0; i < l.count; i++) {
+            l.segs[i] = segs[i];
+            if (segs[i].from != kIcon) continue;
+            if (cap) {
+                const KeyIcon k{p.menuButton == 'A' ? "ENTER" : "BKSP"};
+                iconW = u32(std::ceil(keyIconWidth(k, p.glyphH, false))) + 4;
+                icon = drawKeyIcon(k, iconW, p.h, s, p.glyphTop, p.glyphH);
+            } else {
+                iconW = u32(segs[i].to);
+                icon = drawFaceIcon(style, iconW, p.h, s, 8.5f, p.glyphTop, p.glyphH);
+            }
+            l.segs[i].to = int(iconW);
+        }
+        return l;
+    }
     const bool kb = style >= kStyleKbA && p.kbCount;
     const Seg* segs = kb ? p.kbSegs : p.segs;
     l.count = kb ? p.kbCount : p.segCount;
-    iconW = 0;
-    icon.clear();
     for (int i = 0; i < l.count; i++) {
         l.segs[i] = segs[i];
         if (segs[i].from != kIcon) continue;
@@ -658,16 +761,18 @@ std::vector<u8> composePack(const Prompt& p, const std::vector<u8>& d, int style
 // v.rgba (and v.dds) for the current style
 void compose(Variant& v) {
     const Prompt& p = *v.prompt;
-    v.style = s_style;
+    v.style = p.menuButton ? legendSpec(p.menuButton) : s_style;
+    if (p.menuButton && v.style < 0) return;  // (the game's own: nothing to make)
+    const int style = v.style;
     const u32 s = v.ownScale;
     const std::vector<u8> base = s > 1 ? upscale(v.own, p.w, p.h, s) : v.own;
     u32 iconW = 0;
     std::vector<u8> icon;
-    const Layout l = p.box ? Layout{} : layoutFor(p, s_style, s, icon, iconW);
+    const Layout l = p.box ? Layout{} : layoutFor(p, style, s, icon, iconW);
     v.rgba.assign(base.size(), 0);
     if (p.box) {
         v.rgba = base;
-        boxIcons(v.rgba, p, s, s_style);
+        boxIcons(v.rgba, p, s, style);
     }
     for (u32 y = 0; y < p.h * s && !p.box; y++)
         for (u32 x = 0; x < p.w; x++) {
@@ -678,7 +783,7 @@ void compose(Variant& v) {
                 else memcpy(o, &base[(size_t(y) * p.w * s + u32(c.kind == 1 ? c.at : 0) * s + b) * 4], 4);
             }
         }
-    v.dds = v.pack.empty() ? std::vector<u8>{} : composePack(p, v.pack, s_style);
+    v.dds = v.pack.empty() ? std::vector<u8>{} : composePack(p, v.pack, style);
     if (const char* dir = texdump::directory()) {  // R2_TEX_DUMP: the new pictures too
         const std::string base = std::string(dir) + "/prompt_" + v.name.substr(0, v.name.size() - 4);
         texdump::writePng(base + ".png", p.w * s, p.h * s, v.rgba.data());
@@ -698,13 +803,14 @@ void unreg(Variant& v) {
 // registered while the layout is in use (and, for the icon, prompts are not the GameCube's)
 void apply(Variant& v) {
     const Prompt& p = *v.prompt;
-    if (!s_want || (hasIcon(p, s_style) && s_style < 0)) {
+    const int want = p.menuButton ? legendSpec(p.menuButton) : s_style;
+    if (p.menuButton ? want < 0 : !s_want || (hasIcon(p, s_style) && s_style < 0)) {
         unreg(v);
         return;
     }
-    if (v.reg.id && v.style == s_style) return;
+    if (v.reg.id && v.style == want) return;
     unreg(v);
-    if (v.style != s_style) compose(v);
+    if (v.style != want) compose(v);
     if (!v.dds.empty())
         v.reg = aurora::texture::register_virtual_replacement("prompt_text/" + v.name, {.read = ddsRead, .userData = &v},
                                                              {.priority = 1000});
@@ -716,7 +822,7 @@ void apply(Variant& v) {
                                                  .height = p.h * v.ownScale,
                                                  .mipCount = 1,
                                                  .gxFormat = GX_TF_RGBA8_PC,
-                                                 .label = "MGS2 layout prompt"};
+                                                 .label = p.menuButton ? "menu legend" : "MGS2 layout prompt"};
         v.reg = aurora::texture::register_replacement(*key, r, {.priority = 1000});
     }
 }
@@ -746,8 +852,9 @@ void promptTextNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes, u32
             }
         }
         compose(*v);
-        logf("gfx", "MGS2 layout: %s prompt %s seen%s", p.what, v->name.c_str(),
-             v->pack.empty() ? ""
+        logf("gfx", "%s prompt %s seen%s", p.what, v->name.c_str(),
+             v->pack.empty()                     ? ""
+             : p.menuButton && v->style < 0      ? " (the texture pack has it)"
              : v->dds.empty() ? " (the texture pack's is not block-compressed at a multiple of the size: the game's own is used)"
                               : " (from the texture pack)");
         apply(*v);
@@ -776,7 +883,10 @@ void promptTextUpdate() {
     if (kb) s_keys = keys;
     const bool want = kb || input::mgs2LayoutInUse();
     const int style = kb ? (s_padCaps ? kStyleKbB : input::kbmLayout() == 1 ? kStyleKbA : kStyleKbB) : buttonPromptStyle();
-    if (want == s_want && style == s_style && !keysChanged) return;
+    const int legend = (legendSpec('A') + 1) * 64 + legendSpec('B') + 1;
+    static int s_legend = -1;
+    if (want == s_want && style == s_style && !keysChanged && legend == s_legend) return;
+    s_legend = legend;
     s_want = want;
     s_style = style;
     for (auto& [name, v] : s_variants)
