@@ -390,7 +390,10 @@ elseif(ANDROID)
     # puts the library anywhere), no stack protector (as the generated code), segments aligned
     # for devices with 16 KiB pages. The C++ runtime is linked in (ANDROID_STL=c++_static).
     target_compile_options(mgs_snakes PRIVATE -fno-strict-aliasing -fno-stack-protector)
-    target_link_options(mgs_snakes PRIVATE -Wl,-z,max-page-size=16384 -Wl,--no-undefined)
+    # -Bsymbolic: the program's calls to its own functions go straight there. Without it a shared
+    # library calls each one through a stub that loads its address (another library could replace it) -
+    # 42,000 game functions, in 380 MB of code where the stubs themselves are out of a branch's reach.
+    target_link_options(mgs_snakes PRIVATE -Wl,-z,max-page-size=16384 -Wl,--no-undefined -Wl,-Bsymbolic)
     target_link_libraries(mgs_snakes PRIVATE android log dl)
 elseif(APPLE)
     # macOS: position-independent (the arm64 loader requires it; save states then load only
