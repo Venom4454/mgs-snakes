@@ -313,7 +313,9 @@ void onDi() {
 // frames (a write to 0x3F0; the reporter's state, every time, and never at the drive's speed), and
 // the reporter's game hung after the second Raven fight (not reproduced here). Streaming gains
 // nothing from the speed; the waiting is in the loads (stage.dat's and the sound banks' bursts:
-// an area loaded from a save in 0.6 s instead of 3.3). Not by the stage names: they change about 4 s
+// an area loaded from a save in 0.6 s instead of 3.3). A load is hundreds of 32 KB reads, one after the
+// other: the drive's 0.5 ms for each command was a third of that 0.6 s (335 reads into the hangar), so
+// fast ones leave it out. Not by the stage names: they change about 4 s
 // before the game reads the stage (a load from the title), so a rule on them left loads slow.
 // Mods' files map to their names too (the FST read here is the one the mods rewrote).
 static bool fastRead(u64 off) {
@@ -331,7 +333,7 @@ void diStart() {
     switch (cmd) {
     case 0xA8: {
         if ((cmd0 & 0xC0) == 0x40) s_diOp.len = 0x20;  // read disc ID
-        // transfer time: R2_DVD_SPEED=<MB/s>, else the drive's ~3 MB/s or 200 (fast loading)
+        // transfer time: R2_DVD_SPEED=<MB/s>, else the drive's ~3 MB/s or 1000 (fast loading)
         static const double forced = [] {
             const char* v = getenv("R2_DVD_SPEED");
             return v ? atof(v) : 0.0;
@@ -343,7 +345,8 @@ void diStart() {
             told = true;
             logf("dvd", "fast loading: full speed, except cutscenes, movies, music and voices: they stream at the drive's 3 MB/s");
         }
-        const double mbps = forced > 0 ? forced : fast ? 200.0 : 3.0;
+        const double mbps = forced > 0 ? forced : fast ? 1000.0 : 3.0;
+        if (fast && forced <= 0) latencyTb = kTbClock / 50000;  // (20 us: the interrupt still comes after the command's return)
         latencyTb += u64(double(s_diOp.len) * double(kTbClock) / (mbps * 1024.0 * 1024.0));
         latencyTb = u64(double(latencyTb) / s_dvdBoost);
         if (s_dvdLog)
