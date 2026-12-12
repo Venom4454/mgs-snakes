@@ -214,7 +214,9 @@ the game's pause screen and PAUSE holds the whole game until the next touch. A t
 in the left half of the screen is the control stick, in the right half the C-stick (the corner
 view), each where the thumb lands. On a phone the menu is drawn larger, across the whole screen.
 CONTROLS > TOUCH CONTROLS sets their size and opacity, and "Arrange controls" moves, sizes or hides
-each one. The back button or gesture, or the menu button at the left, opens the menu. A save state
+each one. A controller's vibration needs Android 12 or newer and a controller whose motors Android
+can drive; with any other one the phone or tablet vibrates instead, if it can (the log's controller
+line says which). The back button or gesture, or the menu button at the left, opens the menu. A save state
 loads only in the session that made it. Updates: the menu says when a new version is out and
 opens its page; install the new APK over the old one.
 

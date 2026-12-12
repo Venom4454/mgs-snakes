@@ -282,6 +282,9 @@ void init(bool pads);  // pads: Aurora PAD (after the window exists); false = R2
 void poll();  // once per frame: Aurora pads/keyboard -> SI controller state
 void rumble(int chan, u32 cmd);  // SI motor bits: 0 stop, 1 rumble, 2 hard stop
 void previewRumble();  // the Vibration setting changed: a short rumble at its strength
+// Android: where the rumble goes when both can shake - 0 the controller, 1 the phone or tablet; -1 no choice
+int vibrationDevice();
+void setVibrationDevice(int which);
 void menuFrame();      // every frame the port's menu draws: ends that rumble, lets the mouse leave the window
 // the MGS2 button layout's View: the codec (the game's Start + A), sent for a moment (gfx/menu.cpp)
 void codecPress();

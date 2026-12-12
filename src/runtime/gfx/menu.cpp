@@ -3439,6 +3439,14 @@ void pageControls() {
         s_changed = true;
         input::previewRumble();
     }
+    if (const int where = input::vibrationDevice(); where >= 0) {  // (Android, both have motors)
+        const bool sel = rowBegin("Vibrate", "What shakes: the controller, or the phone or tablet itself.");
+        const int next = choiceStep(where, 2, selector("vibdev", where ? "THIS DEVICE" : "CONTROLLER", where > 0, where < 1, sel), sel);
+        if (next != where) {
+            input::setVibrationDevice(next);
+            input::previewRumble();
+        }
+    }
     heading("ON-SCREEN BUTTONS");
     {
         settings::Settings& st = settings::get();
