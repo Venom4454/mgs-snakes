@@ -200,7 +200,7 @@ struct Settings {
     int mantisCard = -1;
     // The saves he counts (the game's own count, the rank's): -1 as played, 0 few (8 or fewer), 1 many
     int mantisSaves = -1;
-    // Disc reads at 200 MB/s instead of the drive's 3 MB/s (Dolphin's "Speed up Disc Transfer
+    // Disc reads at 1 GB/s with no command overhead instead of the drive's 3 MB/s (Dolphin's "Speed up Disc Transfer
     // Rate"): the hangar + Battle of Hoth load read ~50 MiB, ~16 s of it waiting on the drive.
     // Automated runs default to the drive's speed (their input scripts are timed for it).
     bool fastDisc = true;

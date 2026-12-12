@@ -242,6 +242,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/log_writer.cpp
     src/runtime/sysinfo.cpp
     src/runtime/hle_os.cpp
+    src/runtime/hle_zlib.cpp
     src/runtime/hw/hw.cpp
     src/runtime/hw/gx_fifo.cpp
     src/runtime/gfx/gx_bridge.cpp

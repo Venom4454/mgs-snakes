@@ -84,3 +84,7 @@ hle     TextLayout
 
 # Skip credits: the staff roll's text taken to its end, so the roll ends as it starts (src/runtime/hle_game.cpp, issue #64)
 hle     StaffRollUpdate
+
+# The stage files' decompression: zlib's decoding loop and checksum, native (src/runtime/hle_zlib.cpp)
+hle     ZInflateFast
+hle     ZAdler32
