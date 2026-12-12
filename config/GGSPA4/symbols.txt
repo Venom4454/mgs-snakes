@@ -114,3 +114,7 @@
 # game flag 16 or 128 is set, else the phase - into the radar + 0xA4, and 7F2ED0DC (called only from it)
 # reads the phase too.
 7F404514 RadarUpdate             # USA 7F2ED5A8: code 7F2ED5A8+0 -> 7F404514+0 (unique, same)
+# The staff roll (stage "ending"): its object (made in 7F0F9538) holds the text's next character at +0x598,
+# the lines' position at +0x5A0, its own clock at +0x5CC (frames) / +0x5D0 (retraces); 7F0F8C24 reads the markup
+7F0F21A0 StaffRollUpdate         # USA 7F0F9204: code 7F0F9204+0 -> 7F0F21A0+0 (order-diff, aligned 1.00)
+7F00A978 StageNameSet            # USA 7F0121F0: code 7F0121F0+0 -> 7F00A978+0 (order-diff, aligned 0.95)

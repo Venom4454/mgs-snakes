@@ -106,6 +106,10 @@ the quick ones: resume, the save state slot, save and load.
   disc images work too.
 - **Save states, fast loading and skipped intro logos.** The game starts straight at its title
   screen.
+- **For speedruns** (all off by default). The game's own play time on the screen, the one its saves
+  and the results show (GAME, "In-game time"); an input display of the controls as the game gets
+  them (CONTROLS, "Input display"); and "Skip credits" (GAME), which ends the staff roll at once and
+  goes on to the scenes after it and the results.
 - **RetroAchievements** (sign in through your browser, so a password manager can fill it in) and
   **Discord Rich Presence**.
 - **Steam Deck.** Full CPU speed while the game runs, for 60 fps where SteamOS's default holds it

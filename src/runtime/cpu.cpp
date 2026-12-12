@@ -79,6 +79,11 @@ static u32 s_watchValLo = 0, s_watchValHi = 0;  // R2_WATCH_VALUE: 32-bit stores
 static double s_watchValFrom = 0;
 static u32 s_watchValMinAddr = 0;
 bool g_watch = false;
+// R2_STAGE=<from>:<to> (tests): the game loads stage <to> where it would load <from> (a new game loads
+// demo01a; "ending" is the closing messages, the staff roll and the results). StageNameSet takes the
+// name from its caller's copy, 40 bytes: changed there. Every later load of <from> is left alone.
+static std::string s_stageFrom, s_stageTo;
+static u32 s_stageFn = 0;
 
 void debugInit() {
     if (const char* v = getenv("R2_LOGFN")) {  // addr[@lr],...: @lr logs only calls returning there
@@ -90,6 +95,11 @@ void debugInit() {
             while (*p == ',' || *p == ' ') p++;
         }
         if (!s_logFns.empty()) g_trace = true;
+    }
+    if (const char* v = getenv("R2_STAGE")) {
+        const std::string spec = v;
+        if (const size_t colon = spec.find(':'); colon != std::string::npos && spec.size() - colon < 40)
+            s_stageFrom = spec.substr(0, colon), s_stageTo = spec.substr(colon + 1);
     }
     if (const char* v = getenv("R2_WATCH")) {
         char* end = nullptr;
@@ -172,12 +182,28 @@ bool fnEntry(Ctx& c, u32 addr, u32 index) {
     return false;
 }
 
+void debugRegionChosen() {
+    if (!s_stageTo.empty() && (s_stageFn = gameSym("StageNameSet")))
+        for (u32 i = 0; i < g_funcCount; i++)
+            if (g_funcTable[i].addr == s_stageFn) g_fnFlags[i] |= kFnTraced;
+}
+
 void traceFlagsApply() {
     if (!g_trace) return;
     for (u32 i = 0; i < g_funcCount; i++) g_fnFlags[i] |= kFnTraced;
 }
 
+static void stageSwap(const Ctx& c) {  // R2_STAGE
+    if (s_stageTo.empty() || !isMem1(c.r[4])) return;
+    for (size_t i = 0; i <= s_stageFrom.size(); i++)
+        if (rd8(c.r[4] + u32(i)) != (i < s_stageFrom.size() ? u8(s_stageFrom[i]) : 0)) return;
+    logf("state", "test: stage %s instead of %s", s_stageTo.c_str(), s_stageFrom.c_str());
+    for (size_t i = 0; i <= s_stageTo.size(); i++) wr8(c.r[4] + u32(i), i < s_stageTo.size() ? u8(s_stageTo[i]) : 0);
+    s_stageTo.clear();
+}
+
 void traceEnter(Ctx& c, u32 addr) {
+    if (addr == s_stageFn && addr) [[unlikely]] stageSwap(c);
     c.curFn = addr;
     s_ring[s_ringPos & 63] = addr;
     s_ringPos = s_ringPos + 1;
