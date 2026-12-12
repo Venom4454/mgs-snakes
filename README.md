@@ -230,9 +230,10 @@ platforms;android-35 and a JDK 17+).
 
 ## Reporting a problem
 
-Open an issue on the [Issues](../../issues/new/choose) page and pick **Bug report** (or **Feature
-request** for an idea): the form asks for what helps. Please check the open issues first, and
-report one problem per issue. What to have at hand:
+Open an issue on the [Issues](../../issues/new/choose) page and pick **Bug report**: the form asks
+for what helps. Please check the open issues first, and report one problem per issue. Ideas and
+requests go to [Discussions > Feature Requests](../../discussions/categories/feature-requests),
+where others can upvote them. What to have at hand for a bug report:
 
 - **The version**: under the menu's title (F1, or the controller's Back / Select), e.g.
   "VERSION 1.1.2". Newer versions may already fix it: the menu offers updates at the top of its
