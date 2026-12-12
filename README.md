@@ -106,6 +106,10 @@ the quick ones: resume, the save state slot, save and load.
   disc images work too.
 - **Save states, fast loading and skipped intro logos.** The game starts straight at its title
   screen.
+- **For speedruns** (all off by default). The game's own play time on the screen, the one its saves
+  and the results show (GAME, "In-game time"); an input display of the controls as the game gets
+  them (CONTROLS, "Input display"); and "Skip credits" (GAME), which ends the staff roll at once and
+  goes on to the scenes after it and the results.
 - **RetroAchievements** (sign in through your browser, so a password manager can fill it in) and
   **Discord Rich Presence**.
 - **Steam Deck.** Full CPU speed while the game runs, for 60 fps where SteamOS's default holds it
@@ -214,7 +218,9 @@ the game's pause screen and PAUSE holds the whole game until the next touch. A t
 in the left half of the screen is the control stick, in the right half the C-stick (the corner
 view), each where the thumb lands. On a phone the menu is drawn larger, across the whole screen.
 CONTROLS > TOUCH CONTROLS sets their size and opacity, and "Arrange controls" moves, sizes or hides
-each one. The back button or gesture, or the menu button at the left, opens the menu. A save state
+each one. A controller's vibration needs Android 12 or newer and a controller whose motors Android
+can drive; with any other one the phone or tablet vibrates instead, if it can (the log's controller
+line says which). The back button or gesture, or the menu button at the left, opens the menu. A save state
 loads only in the session that made it. Updates: the menu says when a new version is out and
 opens its page; install the new APK over the old one.
 

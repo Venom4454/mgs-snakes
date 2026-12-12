@@ -18,7 +18,8 @@ std::string describeAddr(u32 addr);
 bool envFlag(const char* name);
 std::string traceRing(int n);  // recent guest function entries (R2_TRACE)
 void printTraceRing(FILE* f, int n);
-void debugInit();  // R2_LOGFN, R2_WATCH
+void debugInit();  // R2_LOGFN, R2_WATCH, R2_STAGE
+void debugRegionChosen();  // after selectRegion: R2_STAGE's function in that release
 void dumpThreads();  // guest OSThread list (debugging)
 u32 peekGuest32(u32 a);  // a guest word without faulting (VM pages not mapped read as 0)
 std::string guestBacktrace();  // threads.cpp: the running guest thread's call chain (fatal errors)
@@ -202,6 +203,7 @@ bool cinematicSkip();                         // hle_game.cpp: a cinematic is be
 bool gameInPlay();                            // hle_game.cpp: a stage the player plays (area*), not a menu or cutscene
 bool codecOpen();                             // hle_game.cpp: the codec is on screen (in play)
 bool gameInTitle();                           // hle_game.cpp: the title stage (the title screen and its menus)
+int gamePlaySeconds();                        // hle_game.cpp: the game's own play time, -1 while no run is on
 bool firstPersonAim();                        // hle_game.cpp: in play, the view is Snake's own (not the crawl view)
 // hle_game.cpp: turn the first-person view by this much at the game's next pad update (view units, 4096
 // a turn; positive yaw turns left, positive pitch looks down): raw mouse look
@@ -282,6 +284,9 @@ void init(bool pads);  // pads: Aurora PAD (after the window exists); false = R2
 void poll();  // once per frame: Aurora pads/keyboard -> SI controller state
 void rumble(int chan, u32 cmd);  // SI motor bits: 0 stop, 1 rumble, 2 hard stop
 void previewRumble();  // the Vibration setting changed: a short rumble at its strength
+// Android: where the rumble goes when both can shake - 0 the controller, 1 the phone or tablet; -1 no choice
+int vibrationDevice();
+void setVibrationDevice(int which);
 void menuFrame();      // every frame the port's menu draws: ends that rumble, lets the mouse leave the window
 // the MGS2 button layout's View: the codec (the game's Start + A), sent for a moment (gfx/menu.cpp)
 void codecPress();

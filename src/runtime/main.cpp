@@ -1565,6 +1565,7 @@ int main(int argc, char** argv) {
         const RegionCode* r = findRegion(id);
         if (!r) fatal("this disc (game ID %s) is not a release of The Twin Snakes this build was made with (%s)", id, regionList().c_str());
         selectRegion(r);
+        debugRegionChosen();
         logf("disc", "release: %s (%s)", regionName(id), id);
         if (settings::palTiming()) {
             viSetRate(settings::appliedFps(settings::get().fps));
