@@ -193,8 +193,14 @@ void onVi() {
     viUpdateIrq();
     siPollAll();
     cardFlushAll();
+    // R2_TEST_HZ=<hz>,<from retrace> (tests): retraces that fast from there on. The game moves a fixed
+    // step a frame, so it runs as fast as this machine manages: the headroom 60 fps has in a scene.
+    static const char* const testHz = getenv("R2_TEST_HZ");
+    static const u32 testFrom = testHz && strchr(testHz, ',') ? u32(atoi(strchr(testHz, ',') + 1)) : 1;
+    if (testHz && s_viFrames == testFrom) viSetRate(atoi(testHz));
     mods::codesFrame();  // Gecko / Action Replay codes and patches, like Dolphin once per field
     codepatch::retrace();  // game code changed by them: compared, a slice every retrace
+    vmCheckMappings();     // (R2_VM_CHECK)
     gameStateTick();     // [state] lines (hle_game.cpp)
     if (s_discChosen.exchange(false)) startDiscChange();  // (disc 2 chosen in the menu meanwhile)
     ra::frame();         // RetroAchievements: server replies, then this frame's checks (Dolphin: once per field too)
@@ -1520,6 +1526,7 @@ static u16 miRead(u32 off) { return mi[(off & 0xFF) / 2]; }
 static void miWrite(u32 off, u16 v) { mi[(off & 0xFF) / 2] = v; }
 
 u32 ioRead(u32 a, int size) {
+    if (g_pipe - g_pipeBuf >= 32) pipeSync();
     if (a < 0xCC000000u) {
         noteAccess("EFB", a, false, 0);
         return 0;
@@ -1551,6 +1558,7 @@ void ioWrite(u32 a, u32 v, int size) {
         gxFifoWrite(v, size);
         return;
     }
+    if (g_pipe - g_pipeBuf >= 32) pipeSync();
     if (a < 0xCC000000u) {
         noteAccess("EFB", a, true, v);
         return;

@@ -36,6 +36,10 @@ constexpr u32 kLockedCache = 0xE0000000, kLockedCacheSize = 0x4000;
 // it): enlarged copies of tables the game sizes for its 4:3 view (hle_game.cpp, port tables).
 // Committed at start and saved in states.
 constexpr u32 kPortArena = 0x8F000000, kPortArenaSize = 0x80000;
+// The game's pager runs on a stack of its own, after the arena (vm.cpp pageFault): a page fault
+// comes in the middle of a recompiled function, whose stack pointer may be in a host register only
+constexpr u32 kPagerStack = kPortArena + kPortArenaSize, kPagerStackSize = 0x10000;
+constexpr u32 kPortMapped = kPortArenaSize + kPagerStackSize;
 // The game's heap extension: 8 MiB of RAM right after MEM1 (physical 0x01800000-0x01FFFFFF,
 // cached 0x81800000 and uncached 0xC1800000, mapped with MEM1 like a 32 MiB console), which the
 // game is never told about (0x80000028 says 24 MiB) and only gets for an allocation its full
@@ -47,6 +51,9 @@ bool memInit();
 inline bool isMem1(u32 a) { return (a >= 0x80000000u && a < 0x80000000u + kMem1Mapped) || (a >= 0xC0000000u && a < 0xC0000000u + kMem1Mapped); }
 // Physical address (as DMA engines see it) -> host pointer into MEM1, or nullptr.
 u8* physPtr(u32 phys, u32 len);
+#if R2_FASTMEM
+int mem1Fd();  // the memfd MEM1 is mapped from (vm.cpp maps its pages into the VM region)
+#endif
 // game_text.cpp: guest memory the port keeps below arena high for rewritten game texts (main.cpp sets it)
 inline constexpr u32 kTextScratchSize = 0x4000;
 extern u32 g_textScratch;
@@ -55,6 +62,7 @@ void gameTextNoteTexture(u32 fmt, u32 w, u32 h, const u8* data, u32 bytes);
 
 // --- VM region (vm.cpp) ---------------------------------------------------------------
 void vmFlushAll();
+void vmCheckMappings();  // R2_VM_CHECK=1: the direct mappings against the page table
 void vmSetSdr1(u32 v);
 void vmAramReport();  // R2_VM_SLOTS: the game's ARAM swap slots
 // a VM address's host byte without running the game's pager (null: the page is not in memory);
@@ -130,7 +138,8 @@ void decAck();
 void threadsInit(Ctx*& bootCtx);
 Ctx& curCtx();
 void deliverException(Ctx& c, u32 exc, u32 pc);
-void deliverExceptionTo(Ctx& c, u32 exc, u32 pc, u32 handlerFn, u32 arg);  // threads.cpp: to that handler(context, arg)
+// threads.cpp: to that handler(context, arg); sp: the stack it runs on (0: the interrupted code's)
+void deliverExceptionTo(Ctx& c, u32 exc, u32 pc, u32 handlerFn, u32 arg, u32 sp = 0);
 
 // --- devices --------------------------------------------------------------------------
 bool discOpen(const std::string& path);

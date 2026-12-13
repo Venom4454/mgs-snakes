@@ -822,6 +822,7 @@ void hle_XfbToTexture(Ctx& c) {
     const u32 w = rmode ? rd16(rmode + 4) : 0, xfbHeight = rmode ? rd16(rmode + 8) : 0;
     const bool black = rd32(gameSym("XfbToTextureBlack")) != 0;
     const u32 dest = c.r[4], textureHeight = rmode ? rd16(rmode + 6) : 0;
+    pipeSync();  // (what the game has drawn so far reaches the renderer first)
     if (!black) gfx::readXfbToRam(c.r[3], w, xfbHeight);
     orig(c);  // Convert YUYV to tiled RGB565 in guest RAM.
     gfx::codecSnapshotWritten(dest, w, textureHeight, black);
