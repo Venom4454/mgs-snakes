@@ -1202,7 +1202,7 @@ float scriptMotion(int code) {
 void setRelative(bool on) {
     if (on == s_relative) return;
     s_relative = on;
-    if (SDL_Window* w = aurora_get_window()) SDL_SetWindowRelativeMouseMode(w, on);
+    if (SDL_Window* w = aurora_get_window()) onThreadStack([&] { SDL_SetWindowRelativeMouseMode(w, on); });
 }
 
 
