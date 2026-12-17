@@ -53,6 +53,15 @@ using s64 = int64_t;
 #define R2_GSWAP64(v) __builtin_bswap64(v)
 #endif
 
+// A 32-bit host (the Xbox 360) cannot hold the guest's 4 GiB at g_base + a: there the uncached
+// mirror of MEM1 (0xC0000000) is reached through its cached view and the locked cache (0xE0000000)
+// has a buffer of its own (hp below); MEM1 and the port's arena stay at g_base + a.
+#if UINTPTR_MAX == 0xFFFFFFFFu
+#define R2_HOST_32BIT 1
+#else
+#define R2_HOST_32BIT 0
+#endif
+
 // Forced inlining in clang's spelling and GCC's (the Xbox 360 toolchain is GCC).
 #ifdef __clang__
 #define R2_INLINE [[clang::always_inline]] inline
@@ -97,6 +106,20 @@ inline u8* vmw(u32 a) {
     if (!p) [[unlikely]] p = vmMiss(a, true);
     return p + (a & 0xFFF);
 }
+#if R2_HOST_32BIT
+extern u8* g_lockedCache;  // the locked cache's 16 KiB (the platform's memory setup)
+inline u8* hp(u32 a) {
+    if (a >= 0xC0000000u) return a >= 0xE0000000u ? g_lockedCache + (a & 0x3FFFu) : g_base + (a - 0x40000000u);
+    return g_base + a;
+}
+#define R2_LOCKED_CACHE(off) (g_lockedCache + (off))
+// host pointer for an access of n bytes that does not cross a 4 KiB page
+inline u8* hpr(u32 a) { return isVm(a) ? vmr(a) : hp(a); }
+inline u8* hpw(u32 a) { return isVm(a) ? vmw(a) : hp(a); }
+inline bool crossesPage(u32 a, u32 n) { return ((a & 0xFFF) + n) > 0x1000; }
+u32 rdSplit(u32 a, int n);   // VM access crossing a page: byte by byte
+void wrSplit(u32 a, u32 v, int n);
+#else
 // host pointer for an access of n bytes that does not cross a 4 KiB page
 inline u8* hpr(u32 a) { return isVm(a) ? vmr(a) : g_base + a; }
 inline u8* hpw(u32 a) { return isVm(a) ? vmw(a) : g_base + a; }
@@ -105,6 +128,8 @@ u32 rdSplit(u32 a, int n);   // VM access crossing a page: byte by byte
 void wrSplit(u32 a, u32 v, int n);
 
 inline u8* hp(u32 a) { return g_base + a; }
+#define R2_LOCKED_CACHE(off) g_base + kLockedCache + (off)
+#endif
 
 inline u32 rd8(u32 a) {
     if (isIo(a)) [[unlikely]] return ioRead(a, 1);

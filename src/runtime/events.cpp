@@ -20,6 +20,7 @@
 #include <mutex>
 #include <thread>
 
+#include "host_thread.h"
 #include "runtime.h"
 
 namespace rt {
@@ -98,6 +99,8 @@ void signalGuest() { s_guestEv.signal(); }
 void waitGuest(u32 ms) { s_guestEv.wait(u64(ms) * 1000); }
 #if defined(__aarch64__)
 void cpuRelax() { asm volatile("yield"); }
+#elif defined(__powerpc__)
+void cpuRelax() { asm volatile("or 1, 1, 1\n\tor 2, 2, 2"); }  // (SMT priority low for a moment, then back)
 #else
 void cpuRelax() { __builtin_ia32_pause(); }
 #endif
@@ -158,7 +161,7 @@ void eventsInit() {
     if (!s_timer) s_timer = CreateWaitableTimerW(nullptr, FALSE, nullptr);  // before Windows 10 1803
     s_wakeEv = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     s_guestEv = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    std::thread(timerThread).detach();
+    HostThread(timerThread).detach();
 }
 #else
 u64 tbNow() {
@@ -170,7 +173,7 @@ u64 tbNow() {
 
 void eventsInit() {
     clock_gettime(CLOCK_MONOTONIC, &s_start);
-    std::thread([] {
+    HostThread([] {
 #ifdef __linux__
         prctl(PR_SET_TIMERSLACK, 1UL, 0, 0, 0);
 #endif

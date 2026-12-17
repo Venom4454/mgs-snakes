@@ -36,10 +36,19 @@ template <class T> R2_AI T rawLd(const u8* p) {
 }
 template <class T> R2_AI void rawSt(u8* p, T v) { memcpy(p, &v, sizeof v); }
 
-R2_AI u32 ldD8(const u8* m, u64 ea) { return m[ea]; }
-R2_AI u32 ldD16(const u8* m, u64 ea) { return R2_GSWAP16(rawLd<u16>(m + ea)); }
-R2_AI u32 ldD32(const u8* m, u64 ea) { return R2_GSWAP32(rawLd<u32>(m + ea)); }
-R2_AI u64 ldD64(const u8* m, u64 ea) { return R2_GSWAP64(rawLd<u64>(m + ea)); }
+// The recompiler calls a constant address MEM1 for certain, one in the uncached mirror (0xC0000000)
+// too: a 32-bit host has no mirror at g_base + a (ctx.h), so there such a constant becomes its
+// cached address (free: the address is a constant; D addresses that are not are the stack's or
+// small data's, never the mirror's).
+#if R2_HOST_32BIT
+#define R2_D(ea) (__builtin_constant_p(ea) && u32(ea) >= 0xC0000000u ? u64(u32(ea) - 0x40000000u) : u64(ea))
+#else
+#define R2_D(ea) ea
+#endif
+R2_AI u32 ldD8(const u8* m, u64 ea) { return m[R2_D(ea)]; }
+R2_AI u32 ldD16(const u8* m, u64 ea) { return R2_GSWAP16(rawLd<u16>(m + R2_D(ea))); }
+R2_AI u32 ldD32(const u8* m, u64 ea) { return R2_GSWAP32(rawLd<u32>(m + R2_D(ea))); }
+R2_AI u64 ldD64(const u8* m, u64 ea) { return R2_GSWAP64(rawLd<u64>(m + R2_D(ea))); }
 
 #ifdef R2_STORE_WATCH  // R2_WATCH and R2_WATCH_VALUE see the game's stores (CMake R2_DEBUG_STORES)
 R2_AI void watched(u64 ea, u32 v, int n) {
@@ -50,20 +59,20 @@ R2_AI void watched(u64, u32, int) {}
 #endif
 R2_AI void stD8(u8* m, u64 ea, u32 v) {
     watched(ea, v, 1);
-    m[ea] = u8(v);
+    m[R2_D(ea)] = u8(v);
 }
 R2_AI void stD16(u8* m, u64 ea, u32 v) {
     watched(ea, v, 2);
-    rawSt<u16>(m + ea, R2_GSWAP16(u16(v)));
+    rawSt<u16>(m + R2_D(ea), R2_GSWAP16(u16(v)));
 }
 R2_AI void stD32(u8* m, u64 ea, u32 v) {
     watched(ea, v, 4);
-    rawSt<u32>(m + ea, R2_GSWAP32(v));
+    rawSt<u32>(m + R2_D(ea), R2_GSWAP32(v));
 }
 R2_AI void stD64(u8* m, u64 ea, u64 v) {
     watched(ea, u32(v >> 32), 4);
     watched(ea + 4, u32(v), 4);
-    rawSt<u64>(m + ea, R2_GSWAP64(v));
+    rawSt<u64>(m + R2_D(ea), R2_GSWAP64(v));
 }
 
 // everything that is neither MEM1 nor a mapped VM page (cpu.cpp): registers, page faults,
@@ -123,7 +132,7 @@ R2_MEM(64, u64)
 #undef R2_MEM
 
 // dcbz: the 32-byte block cleared
-R2_AI void zero32D(u8* m, u32 a) { memset(m + (a & ~31u), 0, 32); }
+R2_AI void zero32D(u8* m, u32 a) { memset(m + R2_D((a & ~31u)), 0, 32); }
 R2_AI void zero32A(u8* m, u32 a) {
 #if R2_FASTMEM
     zero32D(m, a);

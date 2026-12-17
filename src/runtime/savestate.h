@@ -145,5 +145,6 @@ struct HostLayout {
 HostLayout hostLayout();
 u8* fiberStackRegion();
 constexpr u32 kMaxFibers = 16;
-constexpr u64 kFiberStackSize = 16ull << 20;  // as the main thread's (/STACK)
+// as the main thread's (/STACK); 4 MiB on a 32-bit host (the Xbox 360: 512 MiB in all)
+constexpr u64 kFiberStackSize = R2_HOST_32BIT ? 4ull << 20 : 16ull << 20;
 }  // namespace rt
