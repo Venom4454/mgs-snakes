@@ -299,7 +299,7 @@ void lockedCacheDma() {
     const bool load = (l >> 4) & 1;
     const u32 bytes = lines * 32;
     // MEM_ADDR is physical; LC_ADDR is the locked cache's effective address (0xE00xxxxx).
-    u8* lcp = g_base + kLockedCache + (lc & (kLockedCacheSize - 1));
+    u8* lcp = R2_LOCKED_CACHE(lc & (kLockedCacheSize - 1));
     if ((lc & (kLockedCacheSize - 1)) + bytes > kLockedCacheSize) fatal("locked cache DMA past the cache: lc=%08X len=%u", lc, bytes);
     u8* mp = physPtr(mem, bytes);
     if (!mp) fatal("locked cache DMA to unmapped memory %08X (len %u)", mem, bytes);
@@ -370,7 +370,7 @@ void dcbz(Ctx&, u32 a) {
 }
 void dcbzl(Ctx&, u32 a) {
     a &= ~31u;
-    memset(g_base + kLockedCache + (a & (kLockedCacheSize - 1)), 0, 32);
+    memset(R2_LOCKED_CACHE(a & (kLockedCacheSize - 1)), 0, 32);
 }
 void dcbi(Ctx&, u32) {}
 // The instruction cache: nothing to keep coherent, but code-installing mods invalidate the lines

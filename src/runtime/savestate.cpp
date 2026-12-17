@@ -24,6 +24,7 @@
 #include "code_patch.h"
 #include "mods.h"
 #include "savestate.h"
+#include "host_thread.h"
 #include "settings.h"
 
 namespace rt::state {
@@ -54,7 +55,7 @@ Writer s_writer;                // the snapshot the root writes
 std::vector<u8> s_loadPayload;  // the snapshot the root reads
 u64 s_loadSavedTb = 0;
 std::string s_error;            // why a load did not happen
-std::thread s_writeThread;
+HostThread s_writeThread;
 u64 s_savedTb = 0;
 
 bool automated() {
@@ -142,7 +143,7 @@ void startWrite(int slot) {
     h.savedTb = s_savedTb;
     h.savedUnix = s64(time(nullptr));
     const std::string path = slotPath(slot);
-    s_writeThread = std::thread([h, data = std::move(data), path, slot]() mutable {
+    s_writeThread = HostThread([h, data = std::move(data), path, slot]() mutable {
         const u64 t0 = tbNow();
         h.payloadSize = data.size();
         h.payloadHash = XXH3_64bits(data.data(), data.size());
