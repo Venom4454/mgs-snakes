@@ -83,7 +83,7 @@ static void faultDump(const Ctx& c) {
                     ok = false;
                     break;
                 }
-                a = __builtin_bswap32(*reinterpret_cast<const u32*>(g_base + a));
+                a = R2_GSWAP32(*reinterpret_cast<const u32*>(g_base + a));
             }
         }
         u32 len = 0x40;

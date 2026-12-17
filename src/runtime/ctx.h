@@ -37,6 +37,29 @@ using s16 = int16_t;
 using s32 = int32_t;
 using s64 = int64_t;
 
+// Guest memory is big-endian. On a little-endian host (x86-64, AArch64) every access swaps; on a
+// big-endian one (the Xbox 360's PowerPC, Snakes 360) none does. Macros, so that a little-endian
+// build compiles exactly what it did before. What is byte-reversed on any host (lwbrx & co) keeps
+// __builtin_bswap.
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define R2_HOST_BIG_ENDIAN 1
+#define R2_GSWAP16(v) (static_cast<uint16_t>(v))
+#define R2_GSWAP32(v) (static_cast<uint32_t>(v))
+#define R2_GSWAP64(v) (static_cast<uint64_t>(v))
+#else
+#define R2_HOST_BIG_ENDIAN 0
+#define R2_GSWAP16(v) __builtin_bswap16(v)
+#define R2_GSWAP32(v) __builtin_bswap32(v)
+#define R2_GSWAP64(v) __builtin_bswap64(v)
+#endif
+
+// Forced inlining in clang's spelling and GCC's (the Xbox 360 toolchain is GCC).
+#ifdef __clang__
+#define R2_INLINE [[clang::always_inline]] inline
+#else
+#define R2_INLINE __attribute__((always_inline)) inline
+#endif
+
 extern u8* g_base;
 extern volatile u32 g_irqPending;  // nonzero when an interrupt/event wants service
 extern bool g_watch;               // R2_WATCH: report guest stores to an address range
@@ -92,14 +115,14 @@ inline u32 rd16(u32 a) {
     if (isVm(a) && crossesPage(a, 2)) [[unlikely]] return rdSplit(a, 2);
     u16 v;
     memcpy(&v, hpr(a), 2);
-    return __builtin_bswap16(v);
+    return R2_GSWAP16(v);
 }
 inline u32 rd32(u32 a) {
     if (isIo(a)) [[unlikely]] return ioRead(a, 4);
     if (isVm(a) && crossesPage(a, 4)) [[unlikely]] return rdSplit(a, 4);
     u32 v;
     memcpy(&v, hpr(a), 4);
-    return __builtin_bswap32(v);
+    return R2_GSWAP32(v);
 }
 inline u64 rd64(u32 a) { return (u64(rd32(a)) << 32) | rd32(a + 4); }
 inline void wr8(u32 a, u32 v) {
@@ -111,14 +134,14 @@ inline void wr16(u32 a, u32 v) {
     if (g_watch) [[unlikely]] watchStore(a, v, 2);
     if (isIo(a)) [[unlikely]] return ioWrite(a, v & 0xFFFF, 2);
     if (isVm(a) && crossesPage(a, 2)) [[unlikely]] return wrSplit(a, v, 2);
-    u16 s = __builtin_bswap16(u16(v));
+    u16 s = R2_GSWAP16(u16(v));
     memcpy(hpw(a), &s, 2);
 }
 inline void wr32(u32 a, u32 v) {
     if (g_watch) [[unlikely]] watchStore(a, v, 4);
     if (isIo(a)) [[unlikely]] return ioWrite(a, v, 4);
     if (isVm(a) && crossesPage(a, 4)) [[unlikely]] return wrSplit(a, v, 4);
-    v = __builtin_bswap32(v);
+    v = R2_GSWAP32(v);
     memcpy(hpw(a), &v, 4);
 }
 inline void wr64(u32 a, u64 v) {
@@ -237,7 +260,14 @@ struct Ctx {
 };
 
 // --- integer helpers --------------------------------------------------------------------
-inline u32 rotl(u32 v, u32 n) { return __builtin_rotateleft32(v, n & 31); }
+inline u32 rotl(u32 v, u32 n) {
+#ifdef __clang__
+    return __builtin_rotateleft32(v, n & 31);
+#else
+    n &= 31;
+    return (v << n) | (v >> ((32 - n) & 31));  // one rotate instruction with GCC
+#endif
+}
 inline u32 addCarry(Ctx& c, u32 a, u32 b) {
     const u32 r = a + b;
     c.ca = r < a;
@@ -285,7 +315,7 @@ inline double ctiwBits(u32 v) { return bdbl(0xFFF8000000000000ull | v); }
 // code) is inline; quantized types go through cpu.cpp.
 void psqLoadQ(Ctx& c, u32 fd, u32 addr, bool w, u32 gqr);
 void psqStoreQ(Ctx& c, u32 fs, u32 addr, bool w, u32 gqr);
-[[clang::always_inline]] inline void psqLoad(Ctx& c, u32 fd, u32 addr, bool w, u32 gqr) {
+R2_INLINE void psqLoad(Ctx& c, u32 fd, u32 addr, bool w, u32 gqr) {
     if (((gqr >> 16) & 7) < 4) [[likely]] {
         const double p0 = s2d(rd32(addr));
         const double p1 = w ? 1.0 : s2d(rd32(addr + 4));
@@ -295,7 +325,7 @@ void psqStoreQ(Ctx& c, u32 fs, u32 addr, bool w, u32 gqr);
     }
     psqLoadQ(c, fd, addr, w, gqr);
 }
-[[clang::always_inline]] inline void psqStore(Ctx& c, u32 fs, u32 addr, bool w, u32 gqr) {
+R2_INLINE void psqStore(Ctx& c, u32 fs, u32 addr, bool w, u32 gqr) {
     if ((gqr & 7) < 4) [[likely]] {
         wr32(addr, d2s(c.f[fs]));
         if (!w) wr32(addr + 4, d2s(c.ps1[fs]));

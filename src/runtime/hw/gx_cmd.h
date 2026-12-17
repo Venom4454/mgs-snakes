@@ -12,12 +12,12 @@ namespace rt {
 inline u32 gxBe32(const u8* p) {
     u32 v;
     memcpy(&v, p, 4);
-    return __builtin_bswap32(v);
+    return R2_GSWAP32(v);
 }
 inline u32 gxBe16(const u8* p) {
     u16 v;
     memcpy(&v, p, 2);
-    return __builtin_bswap16(v);
+    return R2_GSWAP16(v);
 }
 
 struct GxSizer {
