@@ -221,9 +221,32 @@ rt_setjmp:
     blr
     .size rt_setjmp, . - rt_setjmp
 
+    # rt_longjmp reaches the restore two calls deeper. Xenia (the Xbox 360 emulator) takes a jump to a
+    # return site as a longjmp, and unwinds its own record of the call stack, only when the stack
+    # pointer passes more than one recorded call; a longjmp from a function called by the setjmp's
+    # caller passes one, and was taken as a call: the record grew with every such jump until Xenia
+    # stopped the thread ("Overflowed stackpoints", ~35 s into Twin Snakes).
     .globl rt_longjmp
     .type rt_longjmp, @function
 rt_longjmp:
+    stwu 1, -16(1)
+    mflr 0
+    stw 0, 20(1)
+    bl rt_longjmp_deeper
+    trap
+    .size rt_longjmp, . - rt_longjmp
+
+    .type rt_longjmp_deeper, @function
+rt_longjmp_deeper:
+    stwu 1, -16(1)
+    mflr 0
+    stw 0, 20(1)
+    bl rt_longjmp_restore
+    trap
+    .size rt_longjmp_deeper, . - rt_longjmp_deeper
+
+    .type rt_longjmp_restore, @function
+rt_longjmp_restore:
     ld 1, 0(3)
     ld 0, 8(3)
     mtlr 0
@@ -293,7 +316,7 @@ rt_longjmp:
     bnelr
     li 3, 1
     blr
-    .size rt_longjmp, . - rt_longjmp
+    .size rt_longjmp_restore, . - rt_longjmp_restore
 )");
 
 #else

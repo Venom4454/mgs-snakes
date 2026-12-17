@@ -23,6 +23,12 @@
 
 #include <unordered_map>
 #include <vector>
+#ifdef R2_FIBER_THREADS
+#include <condition_variable>
+#include <mutex>
+
+#include "host_thread.h"
+#endif
 
 #include "runtime.h"
 #include "savestate.h"
@@ -159,6 +165,99 @@ void setTebStack(void* base, void* limit, void* dealloc) {
 #endif
 }
 
+#ifdef R2_FIBER_THREADS
+// Fibers as host threads (R2_FIBER_THREADS: Snakes 360 in Xenia). Each fiber, and the root, is a host
+// thread of its own, and only one runs at a time: a switch wakes the thread switched to and waits
+// for its own turn. Xenia's JIT keeps its host frames in step with one guest stack per thread; with
+// every fiber's stack on one thread a switch could restore another fiber's frames, and the thread
+// ended up waiting forever (Twin Snakes' movie thread, ~40 s in). The jumps within one fiber's stack
+// (exceptions, resuming a saved context) stay. Save states are not made in this mode.
+struct Turn {
+    std::mutex m;
+    std::condition_variable cv;
+    bool go = false;
+    void give() {
+        {
+            std::lock_guard lk(m);
+            go = true;
+        }
+        cv.notify_one();
+    }
+    void take() {
+        std::unique_lock lk(m);
+        cv.wait(lk, [this] { return go; });
+        go = false;
+    }
+};
+struct FiberThread {
+    Turn turn;
+    HostThread thread;
+    JmpBuf* exitJb = nullptr;  // on the thread's own stack: where it ends
+    bool started = false, retire = false;
+};
+Turn s_rootTurn;
+FiberThread s_fiberThreads[kMaxFibers];
+
+FiberThread& threadOf(const HostFiber* f) { return s_fiberThreads[f - s_fibers]; }
+HostFiber* fiberOfJb(const JmpBuf* jb) {
+    for (HostFiber& f : s_fibers)
+        if (&f.jb == jb) return &f;
+    fatal("switch from an unknown jump buffer");
+}
+
+void fiberEntry(HostFiber* f);
+void fiberThreadMain(HostFiber* f) {
+    FiberThread& t = threadOf(f);
+    JmpBuf exitJb;
+    if (rt_setjmp(&exitJb) == 0) {
+        t.exitJb = &exitJb;
+        t.turn.take();
+        if (t.retire) rt_longjmp(&exitJb, 1);
+        fiberEntry(f);  // (never returns: the game's threads end by switching away)
+    }
+}
+
+// Waits for the caller's turn; a fiber whose guest thread ended ends its host thread then (retireThread).
+void takeTurn(JmpBuf* fromJb) {
+    if (fromJb == &s_root.jb) return s_rootTurn.take();
+    FiberThread& t = threadOf(fiberOfJb(fromJb));
+    t.turn.take();
+    if (t.retire) rt_longjmp(t.exitJb, 1);
+}
+void giveTurn(HostFiber* to) {
+    FiberThread& t = threadOf(to);
+    if (!t.started) {
+        t.started = true;
+        t.thread = HostThread(fiberThreadMain, to);
+    }
+    t.turn.give();
+}
+
+// Continues `to` where it was; returns when someone switches back to the caller.
+void switchStack(JmpBuf* fromJb, HostFiber* to) {
+    giveTurn(to);
+    takeTurn(fromJb);
+}
+void switchToRoot(JmpBuf* fromJb) {
+    s_rootTurn.give();
+    takeTurn(fromJb);
+}
+
+// A fiber back in the pool: its thread (waiting for a turn that would never come) ends first.
+void retireThread(HostFiber* f) {
+    FiberThread& t = threadOf(f);
+    if (!t.started) return;
+    t.retire = true;
+    t.turn.give();
+    t.thread.join();
+    t.retire = false;
+    t.started = false;
+    t.exitJb = nullptr;
+}
+
+void allocStack(HostFiber*) {}  // (each fiber's thread has a stack of its own)
+void initJb(HostFiber* f) { memset(&f->jb, 0, sizeof f->jb); }
+#else
 // Continues `to` where it was; returns when someone switches back to the caller (whose place
 // goes to *fromJb).
 void switchStack(JmpBuf* fromJb, HostFiber* to) {
@@ -195,6 +294,7 @@ void initJb(HostFiber* f) {
     f->jb.entry() = u64(&fiberEntry);
     f->jb.pc() = u64(&r2FiberTrampoline);
 }
+#endif
 
 void loadAll(Ctx& c, u32 ctx) {
     for (int i = 0; i < 32; i++) c.r[i] = rd32(ctx + kGpr + 4 * i);
@@ -249,6 +349,9 @@ int reclaimFibers() {
         if (live) continue;
         for (auto it = s_recs.begin(); it != s_recs.end();)  // its ended thread's Running record
             it = it->second.fiber == f ? s_recs.erase(it) : std::next(it);
+#ifdef R2_FIBER_THREADS
+        retireThread(f);
+#endif
         f->used = false;
         n++;
     }
@@ -314,6 +417,24 @@ HostFiber* newFiber() {
 }
 
 }  // namespace
+
+#ifdef R2_FIBER_THREADS
+// Who has the turn, for a hang report (Snakes 360's watchdog)
+std::string threadsTurnState() {
+    std::string out;
+    char b[96];
+    snprintf(b, sizeof b, "current fiber %d; root %s", s_cur ? s_cur->id : -1, s_rootTurn.go ? "has a turn waiting" : "waits");
+    out += b;
+    for (u32 i = 0; i < kMaxFibers; i++) {
+        const FiberThread& t = s_fiberThreads[i];
+        if (!s_fibers[i].used && !t.started) continue;
+        snprintf(b, sizeof b, "; fiber %d%s%s%s", s_fibers[i].id, t.started ? "" : " (no thread)", t.turn.go ? " has a turn waiting" : "",
+                 &s_fibers[i] == s_cur ? " (current)" : "");
+        out += b;
+    }
+    return out;
+}
+#endif
 
 Ctx& curCtx() { return s_cur->ctx; }
 
