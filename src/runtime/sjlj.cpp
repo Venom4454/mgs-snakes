@@ -140,6 +140,162 @@ extern "C" __attribute__((naked)) void rt_longjmp(rt::JmpBuf*, int) {
         "ret\n\t");  // (to x30: a RET is not checked by branch target identification)
 }
 
+#elif defined(__powerpc__) && !defined(__powerpc64__)
+
+// PowerPC, 32-bit ABI on 64-bit registers (the Xbox 360). r3 = buffer. Layout (sjlj.h): r1 at 0,
+// LR at 8, CR at 16, r14-r31 at 24-160 (whole: code built with -mpowerpc64 may keep 64-bit values
+// there), f14-f31 at 176-312, v20-v31 at 320-496. rt_longjmp continues at the saved LR. Plain
+// register numbers: the assembler is not given -mregnames for the C++ files.
+asm(R"(
+    .text
+    .align 2
+    .globl rt_setjmp
+    .type rt_setjmp, @function
+rt_setjmp:
+    std 1, 0(3)
+    mflr 0
+    std 0, 8(3)
+    mfcr 0
+    std 0, 16(3)
+    std 14, 24(3)
+    std 15, 32(3)
+    std 16, 40(3)
+    std 17, 48(3)
+    std 18, 56(3)
+    std 19, 64(3)
+    std 20, 72(3)
+    std 21, 80(3)
+    std 22, 88(3)
+    std 23, 96(3)
+    std 24, 104(3)
+    std 25, 112(3)
+    std 26, 120(3)
+    std 27, 128(3)
+    std 28, 136(3)
+    std 29, 144(3)
+    std 30, 152(3)
+    std 31, 160(3)
+    stfd 14, 176(3)
+    stfd 15, 184(3)
+    stfd 16, 192(3)
+    stfd 17, 200(3)
+    stfd 18, 208(3)
+    stfd 19, 216(3)
+    stfd 20, 224(3)
+    stfd 21, 232(3)
+    stfd 22, 240(3)
+    stfd 23, 248(3)
+    stfd 24, 256(3)
+    stfd 25, 264(3)
+    stfd 26, 272(3)
+    stfd 27, 280(3)
+    stfd 28, 288(3)
+    stfd 29, 296(3)
+    stfd 30, 304(3)
+    stfd 31, 312(3)
+    addi 4, 3, 320
+    stvx 20, 0, 4
+    addi 4, 4, 16
+    stvx 21, 0, 4
+    addi 4, 4, 16
+    stvx 22, 0, 4
+    addi 4, 4, 16
+    stvx 23, 0, 4
+    addi 4, 4, 16
+    stvx 24, 0, 4
+    addi 4, 4, 16
+    stvx 25, 0, 4
+    addi 4, 4, 16
+    stvx 26, 0, 4
+    addi 4, 4, 16
+    stvx 27, 0, 4
+    addi 4, 4, 16
+    stvx 28, 0, 4
+    addi 4, 4, 16
+    stvx 29, 0, 4
+    addi 4, 4, 16
+    stvx 30, 0, 4
+    addi 4, 4, 16
+    stvx 31, 0, 4
+    li 3, 0
+    blr
+    .size rt_setjmp, . - rt_setjmp
+
+    .globl rt_longjmp
+    .type rt_longjmp, @function
+rt_longjmp:
+    ld 1, 0(3)
+    ld 0, 8(3)
+    mtlr 0
+    ld 0, 16(3)
+    mtcrf 0x38, 0
+    ld 14, 24(3)
+    ld 15, 32(3)
+    ld 16, 40(3)
+    ld 17, 48(3)
+    ld 18, 56(3)
+    ld 19, 64(3)
+    ld 20, 72(3)
+    ld 21, 80(3)
+    ld 22, 88(3)
+    ld 23, 96(3)
+    ld 24, 104(3)
+    ld 25, 112(3)
+    ld 26, 120(3)
+    ld 27, 128(3)
+    ld 28, 136(3)
+    ld 29, 144(3)
+    ld 30, 152(3)
+    ld 31, 160(3)
+    lfd 14, 176(3)
+    lfd 15, 184(3)
+    lfd 16, 192(3)
+    lfd 17, 200(3)
+    lfd 18, 208(3)
+    lfd 19, 216(3)
+    lfd 20, 224(3)
+    lfd 21, 232(3)
+    lfd 22, 240(3)
+    lfd 23, 248(3)
+    lfd 24, 256(3)
+    lfd 25, 264(3)
+    lfd 26, 272(3)
+    lfd 27, 280(3)
+    lfd 28, 288(3)
+    lfd 29, 296(3)
+    lfd 30, 304(3)
+    lfd 31, 312(3)
+    addi 5, 3, 320
+    lvx 20, 0, 5
+    addi 5, 5, 16
+    lvx 21, 0, 5
+    addi 5, 5, 16
+    lvx 22, 0, 5
+    addi 5, 5, 16
+    lvx 23, 0, 5
+    addi 5, 5, 16
+    lvx 24, 0, 5
+    addi 5, 5, 16
+    lvx 25, 0, 5
+    addi 5, 5, 16
+    lvx 26, 0, 5
+    addi 5, 5, 16
+    lvx 27, 0, 5
+    addi 5, 5, 16
+    lvx 28, 0, 5
+    addi 5, 5, 16
+    lvx 29, 0, 5
+    addi 5, 5, 16
+    lvx 30, 0, 5
+    addi 5, 5, 16
+    lvx 31, 0, 5
+    mr. 3, 4
+    bnelr
+    li 3, 1
+    blr
+    .size rt_longjmp, . - rt_longjmp
+)");
+
 #else
-#error "sjlj.cpp: only x86-64 (Win64 and System V) and AArch64 are implemented"
+#error "sjlj.cpp: only x86-64 (Win64 and System V), AArch64 and 32-bit PowerPC are implemented"
 #endif

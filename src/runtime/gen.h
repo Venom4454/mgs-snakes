@@ -16,7 +16,7 @@
 #pragma once
 #include "ctx.h"
 
-#define R2_AI [[clang::always_inline]] inline
+#define R2_AI R2_INLINE
 
 namespace rt {
 
@@ -37,9 +37,9 @@ template <class T> R2_AI T rawLd(const u8* p) {
 template <class T> R2_AI void rawSt(u8* p, T v) { memcpy(p, &v, sizeof v); }
 
 R2_AI u32 ldD8(const u8* m, u64 ea) { return m[ea]; }
-R2_AI u32 ldD16(const u8* m, u64 ea) { return __builtin_bswap16(rawLd<u16>(m + ea)); }
-R2_AI u32 ldD32(const u8* m, u64 ea) { return __builtin_bswap32(rawLd<u32>(m + ea)); }
-R2_AI u64 ldD64(const u8* m, u64 ea) { return __builtin_bswap64(rawLd<u64>(m + ea)); }
+R2_AI u32 ldD16(const u8* m, u64 ea) { return R2_GSWAP16(rawLd<u16>(m + ea)); }
+R2_AI u32 ldD32(const u8* m, u64 ea) { return R2_GSWAP32(rawLd<u32>(m + ea)); }
+R2_AI u64 ldD64(const u8* m, u64 ea) { return R2_GSWAP64(rawLd<u64>(m + ea)); }
 
 #ifdef R2_STORE_WATCH  // R2_WATCH and R2_WATCH_VALUE see the game's stores (CMake R2_DEBUG_STORES)
 R2_AI void watched(u64 ea, u32 v, int n) {
@@ -54,16 +54,16 @@ R2_AI void stD8(u8* m, u64 ea, u32 v) {
 }
 R2_AI void stD16(u8* m, u64 ea, u32 v) {
     watched(ea, v, 2);
-    rawSt<u16>(m + ea, __builtin_bswap16(u16(v)));
+    rawSt<u16>(m + ea, R2_GSWAP16(u16(v)));
 }
 R2_AI void stD32(u8* m, u64 ea, u32 v) {
     watched(ea, v, 4);
-    rawSt<u32>(m + ea, __builtin_bswap32(v));
+    rawSt<u32>(m + ea, R2_GSWAP32(v));
 }
 R2_AI void stD64(u8* m, u64 ea, u64 v) {
     watched(ea, u32(v >> 32), 4);
     watched(ea + 4, u32(v), 4);
-    rawSt<u64>(m + ea, __builtin_bswap64(v));
+    rawSt<u64>(m + ea, R2_GSWAP64(v));
 }
 
 // everything that is neither MEM1 nor a mapped VM page (cpu.cpp): registers, page faults,
@@ -112,9 +112,9 @@ void stSlow(u32 a, u64 v, int size);
     R2_AI T ldC##n(const u8* m, u64 ea) { return ldA##n(m, ea); }                 \
     R2_AI void stC##n(u8* m, u64 ea, T v) { stA##n(m, ea, v); }
 R2_AI void stP8(u8* p, u32 v) { *p = u8(v); }
-R2_AI void stP16(u8* p, u32 v) { rawSt<u16>(p, __builtin_bswap16(u16(v))); }
-R2_AI void stP32(u8* p, u32 v) { rawSt<u32>(p, __builtin_bswap32(v)); }
-R2_AI void stP64(u8* p, u64 v) { rawSt<u64>(p, __builtin_bswap64(v)); }
+R2_AI void stP16(u8* p, u32 v) { rawSt<u16>(p, R2_GSWAP16(u16(v))); }
+R2_AI void stP32(u8* p, u32 v) { rawSt<u32>(p, R2_GSWAP32(v)); }
+R2_AI void stP64(u8* p, u64 v) { rawSt<u64>(p, R2_GSWAP64(v)); }
 #endif
 R2_MEM(8, u32)
 R2_MEM(16, u32)
@@ -144,19 +144,19 @@ R2_AI void gp8(u32 v) {
 }
 R2_AI void gp16(u32 v) {
     u8* p = g_pipe;
-    rawSt<u16>(p, __builtin_bswap16(u16(v)));
+    rawSt<u16>(p, R2_GSWAP16(u16(v)));
     g_pipe = p + 2;
     if (p + 2 >= g_pipeEnd) [[unlikely]] pipeFull();
 }
 R2_AI void gp32(u32 v) {
     u8* p = g_pipe;
-    rawSt<u32>(p, __builtin_bswap32(v));
+    rawSt<u32>(p, R2_GSWAP32(v));
     g_pipe = p + 4;
     if (p + 4 >= g_pipeEnd) [[unlikely]] pipeFull();
 }
 R2_AI void gp64(u64 v) {
     u8* p = g_pipe;
-    rawSt<u64>(p, __builtin_bswap64(v));
+    rawSt<u64>(p, R2_GSWAP64(v));
     g_pipe = p + 8;
     if (p + 8 >= g_pipeEnd) [[unlikely]] pipeFull();
 }

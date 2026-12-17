@@ -29,8 +29,25 @@
 #include "table.h"
 
 // A fresh fiber starts here: rbx = the fiber, r12 = its entry function (initJb below);
-// AArch64: x19 and x20.
-#if defined(__aarch64__)
+// AArch64: x19 and x20; PowerPC: r14 and r15.
+#if defined(__powerpc__) && !defined(__powerpc64__)
+// (r1 points 64 bytes below the stack's top: the back chain ends there, the callee saves LR at 4(r1))
+asm(R"(
+    .text
+    .align 2
+    .globl r2FiberTrampoline
+    .type r2FiberTrampoline, @function
+r2FiberTrampoline:
+    li 0, 0
+    stw 0, 0(1)
+    mr 3, 14
+    mtctr 15
+    bctrl
+    trap
+    .size r2FiberTrampoline, . - r2FiberTrampoline
+)");
+extern "C" void r2FiberTrampoline();
+#elif defined(__aarch64__)
 extern "C" __attribute__((naked)) void r2FiberTrampoline() {
     asm volatile(
         "mov x0, x19\n\t"

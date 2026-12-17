@@ -268,10 +268,10 @@ void pipeFull() { pipeSync(); }
 void gxFifoWrite(u32 v, int size) {
     u8* d = g_pipe;
     if (size == 4) {
-        const u32 b = __builtin_bswap32(v);
+        const u32 b = R2_GSWAP32(v);
         memcpy(d, &b, 4);
     } else if (size == 2) {
-        const u16 b = __builtin_bswap16(u16(v));
+        const u16 b = R2_GSWAP16(u16(v));
         memcpy(d, &b, 2);
     } else {
         *d = u8(v);
