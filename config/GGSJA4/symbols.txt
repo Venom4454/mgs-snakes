@@ -123,3 +123,4 @@
 # fields). Callers: the stage loader 7F0FD158, and 7F197564 / 7F19760C, which count on a call taking all of its input
 7F2F1D0C ZInflateFast            # USA 7F2F1B98: code 7F2F1B98+0 -> 7F2F1D0C+0 (unique, same)
 7F2F03CC ZAdler32                # USA 7F2F0258: code 7F2F0258+0 -> 7F2F03CC+0 (unique, same)
+7F3C876C LoadFile                # USA 7F3C85C4: code 7F3C85C4+0 -> 7F3C876C+0 (unique, same)

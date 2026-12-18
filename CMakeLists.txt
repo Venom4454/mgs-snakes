@@ -273,6 +273,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/settings.cpp
     src/runtime/hle_game.cpp
     src/runtime/game_text.cpp
+    src/runtime/character_swap.cpp
     src/runtime/mods.cpp
     src/runtime/codes.cpp
     src/runtime/code_patch.cpp

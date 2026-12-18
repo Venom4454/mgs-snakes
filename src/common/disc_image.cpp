@@ -445,7 +445,7 @@ bool readDol(Image& img, std::string& out, std::string& error) {
     return true;
 }
 
-bool readFile(Image& img, const std::string& path, std::string& out, std::string& error) {
+bool findFile(Image& img, const std::string& path, uint64_t& offset, uint32_t& length, std::string& error) {
     uint8_t hdr[0x440];
     if (!img.read(0, hdr, sizeof hdr) || be32(hdr + 0x1C) != 0xC2339F3D) {
         error = "not a GameCube disc (no disc magic)";
@@ -477,17 +477,25 @@ bool readFile(Image& img, const std::string& path, std::string& out, std::string
         if (e[0]) {
             dirs.push_back({full + "/", be32(e + 8)});
         } else if (full == path) {
-            const uint32_t off = be32(e + 4), size = be32(e + 8);
-            out.resize(size);
-            if (!img.read(off, out.data(), size)) {
-                error = "cannot read " + path;
-                return false;
-            }
+            offset = be32(e + 4);
+            length = be32(e + 8);
             return true;
         }
     }
     error = path + " is not on the disc";
     return false;
+}
+
+bool readFile(Image& img, const std::string& path, std::string& out, std::string& error) {
+    uint64_t off = 0;
+    uint32_t size = 0;
+    if (!findFile(img, path, off, size, error)) return false;
+    out.resize(size);
+    if (!img.read(off, out.data(), size)) {
+        error = "cannot read " + path;
+        return false;
+    }
+    return true;
 }
 
 }  // namespace disc
