@@ -65,6 +65,29 @@
       "defaults": { "language": "game" }
     },
     {
+      "id": "play_as", "label": "Play as", "group": "Game",
+      "help": "Snake's body is another character's, moving with Snake's own moves: the game's own models, read from your disc. Cutscenes keep Snake.",
+      "choices": [
+        { "label": "Solid Snake", "set": { "play_as": "snake" } },
+        { "label": "Meryl Silverburgh", "set": { "play_as": "meryl" } },
+        { "label": "Otacon", "set": { "play_as": "otacon" } },
+        { "label": "Liquid Snake", "set": { "play_as": "liquid" } },
+        { "label": "Revolver Ocelot", "set": { "play_as": "ocelot" } },
+        { "label": "Sniper Wolf", "set": { "play_as": "wolf" } },
+        { "label": "Sniper Wolf (parka)", "set": { "play_as": "wolf_parka" } },
+        { "label": "Psycho Mantis", "set": { "play_as": "mantis" } },
+        { "label": "Vulcan Raven", "set": { "play_as": "raven" } },
+        { "label": "Ninja", "set": { "play_as": "ninja" } },
+        { "label": "Kenneth Baker", "set": { "play_as": "baker" } },
+        { "label": "DARPA Chief", "set": { "play_as": "darpa" } },
+        { "label": "Genome Soldier (arctic)", "set": { "play_as": "soldier" } },
+        { "label": "Genome Soldier (parka)", "set": { "play_as": "soldier_parka" } },
+        { "label": "Genome Soldier (heavy armor)", "set": { "play_as": "soldier_armor" } },
+        { "label": "Genome Soldier (hazmat)", "set": { "play_as": "soldier_hazmat" } }
+      ],
+      "defaults": { "play_as": "snake" }
+    },
+    {
       "id": "skip_logos", "label": "Skip intro logos", "group": "Game",
       "help": "The game starts on the title screen: the logos and the intro movie are skipped. Start skips cutscenes in the game itself.",
       "choices": [

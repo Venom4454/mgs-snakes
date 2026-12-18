@@ -120,3 +120,7 @@
 # fields). Callers: the stage loader 7F0FD158, and 7F197564 / 7F19760C, which count on a call taking all of its input
 7F2F1B98 ZInflateFast            # inflate_fast (bl r3, bd r4, tl r5, td r6, the blocks state r7, z r8): the decoding loop
 7F2F0258 ZAdler32                # adler32 (adler r3, buffer r4, length r5)
+# The resource cache (GV-style, as in the MGS2 engine): files are known by id = (kind letter - 'a') << 24 | a 24-bit
+# hash of the name (7F3CA75C: h = rotl24(h, 5) + c); 512 (id, data) slots at 805B8F24, the loader of each kind at
+# 805B9F24 ('k' models 7F3BE6B4, 't' texture archives 7F3B6300, 'm' motions 7F10F448). GetCache 7F3C8480 (id)
+7F3C85C4 LoadFile                # (data r3, id r4, mode r5): into the cache (not 't'), then the kind's loader; from the stage loader 7F0FE2D8 (mode: the page's kind) and 7F3CA678 (the resident files again, mode 3)

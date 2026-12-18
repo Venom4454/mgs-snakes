@@ -93,3 +93,6 @@ hle     StaffRollUpdate
 # The stage files' decompression: zlib's decoding loop and checksum, native (src/runtime/hle_zlib.cpp)
 hle     ZInflateFast
 hle     ZAdler32
+
+# Play as another character: Snake's body model is another character's, from the disc (src/runtime/character_swap.cpp)
+hle     LoadFile

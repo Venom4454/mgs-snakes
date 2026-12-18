@@ -26,4 +26,7 @@ bool readDol(Image& img, std::string& out, std::string& error);
 // A file of the disc's file system by its path ("shared/mgso.rel").
 bool readFile(Image& img, const std::string& path, std::string& out, std::string& error);
 
+// Where that file lies on the disc (its offset and length), without reading it.
+bool findFile(Image& img, const std::string& path, uint64_t& offset, uint32_t& length, std::string& error);
+
 }  // namespace disc
