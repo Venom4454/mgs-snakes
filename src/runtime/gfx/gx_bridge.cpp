@@ -156,7 +156,9 @@ bool s_pauseRequested = false, s_paused = false;  // (pauseLoop, below)
 void pollEvents() {
     s_lastPollTb = tbNow();
     touchScriptTick();  // (R2_TOUCH_SCRIPT: test runs)
-    const AuroraEvent* e = aurora_update();
+    // (on the thread's own stack: Aurora's cursor and window calls reach Java on Android)
+    const AuroraEvent* e = nullptr;
+    onThreadStack([&] { e = aurora_update(); });
     for (; e && e->type != AURORA_NONE; ++e) {
         if (e->type == AURORA_EXIT) {
             logf("gfx", "window closed");
@@ -188,7 +190,7 @@ void pollEvents() {
             (e->sdl.key.key == SDLK_F11 || (e->sdl.key.key == SDLK_RETURN && (e->sdl.key.mod & SDL_KMOD_ALT)))) {
             if (SDL_Window* w = aurora_get_window()) {
                 const bool full = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN) != 0;
-                SDL_SetWindowFullscreen(w, !full);
+                onThreadStack([&] { SDL_SetWindowFullscreen(w, !full); });
                 settings::get().fullscreen = !full;
                 settings::get().fullscreenSession = false;  // (the player's own choice from now on)
                 settings::save();

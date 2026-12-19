@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "ctx.h"
@@ -166,6 +167,20 @@ bool discSetSecond(const std::string& path);             // disc 2 as the player
 // disc 2 for this disc 1: the one chosen (setting disc2_path, any folder), else next to disc 1, else
 // in the usual folders; "" if none. *note: why the one chosen before cannot be used.
 std::string discFindSecondFor(const std::string& first, std::string* note = nullptr);
+// Android (threads.cpp): calls that reach Java (JNI) made on the game thread's own stack. The guest's
+// threads run on fibers whose stacks ART does not know: a JNI call from one fails with a
+// StackOverflowError and the call quietly does nothing (the cursor, a link, the restart), or, where
+// another JNI call follows with that pending, the app aborts. Direct when already on the thread's
+// stack (another thread, the root, before the first fiber). Elsewhere a plain call.
+#ifdef __ANDROID__
+void onThreadStack(void (*fn)(void*), void* arg);
+template <class F> void onThreadStack(F&& f) {
+    using Fn = std::remove_reference_t<F>;
+    onThreadStack([](void* p) { (*static_cast<Fn*>(p))(); }, const_cast<void*>(static_cast<const void*>(&f)));
+}
+#else
+template <class F> void onThreadStack(F&& f) { f(); }
+#endif
 #ifdef __ANDROID__
 // Android (main.cpp): disc images are documents from the system's picker, read through descriptors
 // ("fd:<n>" paths, which last one run). pickDocument shows the picker and waits for the choice (call

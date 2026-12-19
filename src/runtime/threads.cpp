@@ -73,7 +73,52 @@ extern "C" __attribute__((naked)) void r2FiberTrampoline() {
 }
 #endif
 
+#ifdef __ANDROID__
+#include <pthread.h>
+
+// fn(arg) with the stack pointer at sp; back on the caller's stack after (x29, callee-saved, keeps it)
+extern "C" __attribute__((naked)) void r2CallOnStack(void (*fn)(void*), void* arg, void* sp) {
+    asm volatile(
+        "stp x29, x30, [sp, #-16]!\n\t"
+        "mov x29, sp\n\t"
+        "mov sp, x2\n\t"
+        "mov x16, x0\n\t"
+        "mov x0, x1\n\t"
+        "blr x16\n\t"
+        "mov sp, x29\n\t"
+        "ldp x29, x30, [sp], #16\n\t"
+        "ret\n\t");
+}
+#endif
+
 namespace rt {
+
+#ifdef __ANDROID__
+// runtime.h. The calls run in the lower half of the thread's own stack: the root (the program's main
+// thread, threads above) keeps to the top, and it and the fibers never run at the same time.
+void onThreadStack(void (*fn)(void*), void* arg) {
+    static thread_local u8* lo = nullptr;
+    static thread_local u8* hi = nullptr;
+    if (!hi) {
+        pthread_attr_t a;
+        if (pthread_getattr_np(pthread_self(), &a) == 0) {
+            void* base = nullptr;
+            size_t size = 0;
+            if (pthread_attr_getstack(&a, &base, &size) == 0 && base && size >= (1u << 20)) {
+                lo = static_cast<u8*>(base);
+                hi = lo + size;
+            }
+            pthread_attr_destroy(&a);
+        }
+    }
+    u8* const sp = static_cast<u8*>(__builtin_frame_address(0));
+    if (!hi || (sp >= lo && sp < hi)) {
+        fn(arg);
+        return;
+    }
+    r2CallOnStack(fn, arg, reinterpret_cast<void*>((u64(lo) + u64(hi - lo) / 2) & ~u64(15)));
+}
+#endif
 
 extern volatile u32 g_irqLine;
 
