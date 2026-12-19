@@ -124,3 +124,19 @@
 # hash of the name (7F3CA75C: h = rotl24(h, 5) + c); 512 (id, data) slots at 805B8F24, the loader of each kind at
 # 805B9F24 ('k' models 7F3BE6B4, 't' texture archives 7F3B6300, 'm' motions 7F10F448). GetCache 7F3C8480 (id)
 7F3C85C4 LoadFile                # (data r3, id r4, mode r5): into the cache (not 't'), then the kind's loader; from the stage loader 7F0FE2D8 (mode: the page's kind) and 7F3CA678 (the resident files again, mode 3)
+# Hair, coat tails and the like: actors of their own (made with 7F3C7E50, children of the body's actor), a model whose strands a
+# table of the module moves (kind, r5) against a coarse model of the body. Every person with long hair has a call of HairNew
+# (Sniper Wolf 7F057EB4, Meryl 7F07B8A4, Liquid 7F0DB5E8, Ocelot 7F03F53C; the cutscenes' 7F1A6470 .. 7F1B8FB8).
+7F2FDA38 HairNew                 # (name r3, model r4, kind r5, body r6, offset r7, angles r8, r9 0, r10 0, stack: collision model; f1) -> actor, 0: no model
+7F3C7F68 ActorLink               # (parent r3, child r4): the child ends with its parent; child 0: nothing
+7F3C8210 ActorEnd                # (actor r3): ends it, and its children
+7F2B9BD4 SnakeGear               # (Snake's actor r3: its body at +0x1D0; costume r4): his pouches and holster (7F2F8060, models 6F2A44 862BDD), kept at +0xF88; the last of his body's setup 7F2B9CBC
+7F302CA0 StripScript             # (name r3) -> actor: the stage script's strips of cloth (the table of script actors, 7F46F0D4): Snake's bandana, models 265239 26523A; body +0xF8, object +0x30. 7F303188 makes the same from code
+7F242C3C BandanaItem             # (actor r3) -> -1: failed; the bandana as an item: two strips on *SnakeActorPtr, bits 0x120 of the record's +0x15BE
+# Belt gear: small models fixed to a body's bones (7F2F8060: body r3, lists r6 x r7 and r8 x r9). One function a character
+7F0586AC WolfGear                # (body r3) -> actor: A9B906, A9B907 x2
+7F05873C WolfParkaGear           # (body r3) -> actor: B12CDD, B130DD x3 (grenades)
+7F07CCC4 MerylGear               # (body r3) -> actor: 595CEA
+7F1310CC ArcticGear              # (parent r3, body r4): B12CDD x2, B130DD; soldier model 26E012
+7F131068 ArmorGear               # (parent r3, body r4): B12CDE x2, B130DE x2; soldier model 914575
+7F130F3C HazmatGear              # (parent r3, body r4): B12CDE x2, 845C91 x2; soldier model 112BEC

@@ -235,6 +235,7 @@ bool firstPersonAim();                        // hle_game.cpp: in play, the view
 void firstPersonTurn(float yaw, float pitch);
 bool gamePaused();                            // hle_game.cpp: the pause screen is up (HudWindowFlags 0x40000)
 bool snakeAgainstWall();                      // hle_game.cpp: in play, Snake is up against a wall (his actor's +0x220)
+u32 statusField(u32 usaOffset);                 // hle_game.cpp: a field of the game's status record by its USA offset, 0: no record
 bool tortureRunning();                        // hle_game.cpp: in play, a session of Ocelot's torture is running
 // hle_game.cpp: in play, the item window is open (-1, at the left), the weapon window (1, right), 0 neither;
 // *opening: that window is still opening (the usual HUD drawn with it)
