@@ -138,6 +138,10 @@ struct Settings {
     // Multisample anti-aliasing: 1 (off) or 4 samples (WebGPU allows no other count); Aurora sets
     // it up when it starts, so a change applies from the next start
     int msaa = 1;
+    // NVIDIA DLSS (gfx/dlss.cpp; discussion #69; Windows, Direct3D 12, RTX cards): 0 off, 1 DLAA (the 3D
+    // picture at its full size, smoothed), 2 quality, 3 balanced, 4 performance, 5 ultra performance
+    // (drawn smaller and scaled up). In place of MSAA, which is off with it
+    int dlss = 0;
     // Anisotropic filtering forced on mipmapped, filtered textures: 1 (off: the game's own), 2, 4,
     // 8 or 16 (Aurora patch 0030; applies at once)
     int anisotropy = 1;
@@ -308,6 +312,8 @@ inline bool fullscreenNow() { return get().fullscreen || get().fullscreenSession
 std::string summary();  // every setting on one line (the session log)
 
 const char* resolutionName(Resolution r);
+constexpr int kDlssModes = 6;
+const char* dlssName(int mode);  // "DLAA", "QUALITY", ...
 const char* aspectName(Aspect a);
 const char* buttonPromptsName(ButtonPrompts p);  // as settings.ini writes it
 const char* keyboardLayoutName(int layout);    // as settings.ini writes it (mc_b, mc_a, gamecube)

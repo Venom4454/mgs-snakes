@@ -307,6 +307,7 @@ void gpSync() {
 void ensureFrame() {
     if (s_inFrame) return;
     pollEvents();
+    dlss::update();
     const u64 t0 = tbNow();
     s_inFrame = aurora_begin_frame();
     const u64 dt = tbNow() - t0;
@@ -2306,7 +2307,8 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
                              : b == "metal" ? BACKEND_METAL : BACKEND_AUTO;
     }
     msaaCheckBegin();  // (a start with 4x MSAA that froze last time: off now)
-    cfg.msaa = settings::get().msaa >= 4 ? 4 : 1;  // (WebGPU: 1 or 4 samples)
+    // (WebGPU: 1 or 4 samples; DLSS takes a picture without MSAA and smooths it itself)
+    cfg.msaa = settings::get().msaa >= 4 && !(settings::get().dlss && dlss::built()) ? 4 : 1;
     // The game paces itself on the emulated retrace; V-Sync (the setting) only makes presents wait
     // for the display's refresh as well (issue #45: try it when a driver forces its own)
     cfg.vsync = sysinfo::vsyncOn();  // (Auto, before the window: the rendering adapter drives no display)
@@ -2394,6 +2396,7 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     // pipelines are neither derived from the cached shaders nor built from their stored rows
     // (patch 0028) - Aurora's own default is on, and applyDisplaySettings below comes too late.
     AuroraSetUberShaders(uberShaderMode());
+    dlss::beforeDevice();
     const AuroraInfo info = aurora_initialize(argc, argv, &cfg);
     if (background) {
         if (SDL_Window* w = aurora_get_window()) {
@@ -2407,7 +2410,7 @@ bool init(int argc, char** argv, std::string& disc, const std::string& discNote)
     promptTextUpdate();    // the MGS2 layout's prompts (prompt_text.cpp)
     static const char* backends[] = {"auto", "D3D11", "D3D12", "Metal", "Vulkan", "OpenGL", "OpenGL ES", "WebGPU", "null"};
     logf("gfx", "Aurora up: %s backend, window %ux%u", backends[info.backend], info.windowSize.width, info.windowSize.height);
-    dlss::init();  // (NVIDIA DLSS: Windows, Direct3D 12)
+    dlss::init();  // (NVIDIA DLSS: Windows, Direct3D 12, RTX cards)
     sysinfo::logDisplay();
     input::init(true);  // (before the launcher: the controllers drive it)
     // the launcher; also when there is no usable disc (it asks for one: setting off or not)

@@ -16,6 +16,7 @@
 // DIN-style face) for type. The palette's names stayed from Red Two (kGold is the primary
 // green, kAmber the selection cyan, kHolo the secondary green) so its drawing code carries over.
 #include "gx_bridge.h"
+#include "dlss.h"
 #include "hdr_layer.h"
 
 #include <SDL3/SDL_dialog.h>
@@ -28,6 +29,7 @@
 #include <SDL3/SDL_video.h>
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
+#include <aurora/gfx.hpp>
 #include <aurora/input.hpp>
 #include <aurora/pad.hpp>
 #include <dolphin/gx/GXAurora.h>
@@ -1908,11 +1910,42 @@ void pageDisplay(settings::Settings& s) {
                                                        ? "Smooths the edges of 3D objects (4x MSAA). TAKES EFFECT AT THE NEXT START."
                                                        : "Smooths the edges of 3D objects (4x MSAA). Takes effect at the next start.");
         const int cur = s.msaa >= 4 ? 1 : 0;
-        const char* text = cur ? (startMsaa >= 4 ? "4x MSAA" : "4x MSAA (NEXT START)") : (startMsaa >= 4 ? "OFF (NEXT START)" : "OFF");
-        const int next = choiceStep(cur, 2, selector("msaa", text, cur > 0, cur < 1, sel), sel);
-        if (next != cur) {
-            s.msaa = next ? 4 : 1;
-            s_changed = true;
+        if (s.dlss && dlss::capable()) {  // (DLSS smooths the edges; the choice stays for when it is off)
+            selector("msaa", "OFF (DLSS)", false, false, sel);
+        } else {
+            const char* text = cur ? (startMsaa >= 4 ? "4x MSAA" : "4x MSAA (NEXT START)") : (startMsaa >= 4 ? "OFF (NEXT START)" : "OFF");
+            const int next = choiceStep(cur, 2, selector("msaa", text, cur > 0, cur < 1, sel), sel);
+            if (next != cur) {
+                s.msaa = next ? 4 : 1;
+                s_changed = true;
+            }
+        }
+    }
+    if (dlss::built()) {
+        static const char* const kHelp[settings::kDlssModes] = {
+            "NVIDIA DLSS, on GeForce RTX cards: smooth, steady edges, fences and textures (MSAA smooths edges only). DLAA is the best picture; "
+            "the other modes draw the 3D picture smaller for speed.",
+            "NVIDIA DLSS at the full internal resolution: the best picture.",
+            "The 3D picture is drawn at two thirds of the size and scaled up with NVIDIA DLSS. The HUD and text stay sharp.",
+            "The 3D picture is drawn at 58% of the size and scaled up with NVIDIA DLSS. The HUD and text stay sharp.",
+            "The 3D picture is drawn at half the size and scaled up with NVIDIA DLSS. The HUD and text stay sharp.",
+            "The 3D picture is drawn at a third of the size and scaled up with NVIDIA DLSS: for 4K and up.",
+        };
+        const bool here = dlss::capable();
+        const bool restart = s.dlss && aurora::gfx::sample_count() > 1;  // (this session started with MSAA)
+        std::string help = here ? kHelp[std::clamp(s.dlss, 0, settings::kDlssModes - 1)] : "NVIDIA DLSS: " + dlss::status() + ".";
+        if (restart) help += " TAKES EFFECT AT THE NEXT START (4x MSAA is on until then).";
+        const bool sel = rowBegin("DLSS", help.c_str());
+        if (!here) {
+            selector("dlss", "NOT AVAILABLE", false, false, sel);
+        } else {
+            const std::string text = std::string(settings::dlssName(s.dlss)) + (restart ? " (NEXT START)" : "");
+            const int next = choiceStep(s.dlss, settings::kDlssModes,
+                                        selector("dlss", text.c_str(), s.dlss > 0, s.dlss < settings::kDlssModes - 1, sel), sel);
+            if (next != s.dlss) {
+                s.dlss = next;
+                s_changed = true;
+            }
         }
     }
     {

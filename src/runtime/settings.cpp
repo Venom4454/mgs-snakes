@@ -76,6 +76,9 @@ bool steamDeck() {
 #endif
 }
 
+// settings.ini's names for Settings::dlss
+const char* const kDlssKeys[kDlssModes] = {"off", "dlaa", "quality", "balanced", "performance", "ultra_performance"};
+
 void set(const std::string& key, const std::string& value) {
     Settings& s = s_settings;
     const int n = atoi(value.c_str());
@@ -87,6 +90,11 @@ void set(const std::string& key, const std::string& value) {
     else if (key == "fullscreen") s.fullscreen = parseBool(value);
     else if (key == "resolution") { if (n >= 0 && n < int(Resolution::Count)) s.resolution = Resolution(n); }
     else if (key == "msaa") s.msaa = n >= 4 ? 4 : 1;
+    else if (key == "dlss") {
+        s.dlss = 0;
+        for (int i = 1; i < kDlssModes; i++)
+            if (value == kDlssKeys[i]) s.dlss = i;
+    }
     else if (key == "anisotropy") s.anisotropy = n >= 16 ? 16 : n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1;
     else if (key == "aspect") {
         if (n >= 0 && n < int(Aspect::Count)) s.aspect = Aspect(n);
@@ -315,11 +323,11 @@ std::string summary() {
     for (const auto& k : s.padBinds) ownButtons += k.empty() ? 0 : 1;
     char b[4096];
     snprintf(b, sizeof b,
-             "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d hdr=%d hdr_peak=%d hdr_paper=%d "
+             "disc_path=%s disc2_path=%s launcher=%d check_updates=%d discord_presence=%d fullscreen=%d resolution=%s msaa=%d dlss=%s anisotropy=%d aspect=%s fps=%d ubershaders=%d precompile_shaders=%d full_cpu_speed=%d hud_edges=%d tile_menus=%d game_dither=%d crt_gamma=%d hdr=%d hdr_peak=%d hdr_paper=%d "
              "show_fps=%d show_game_time=%s show_input=%s skip_credits=%d vsync=%s pause_in_menu=%d confine_mouse=%d volume=%d background_audio=%d speakers=%s no_letterbox=%d crawl_shade=%d start_disc=%d language=%s play_as=%s controller_port=%d mantis_card=%s mantis_saves=%s skip_logos=%d fast_disc=%d invincible=%d pass_torture=%d "
              "infinite_ammo=%d infinite_o2=%d infinite_grip=%d no_reload=%d stealth_suit=%d bandana=%d custom_textures=%d prefetch_textures=%d "
              "textures_folder=%s button_layout=%s keyboard_layout=%s lower_weapon=%s mouse_speed=%d mouse_raw=%d aim_mouse=%d kbm_own=%d pad_own=%d trigger_quick=%d button_prompts=%s stick_deadzone=%d stick_sensitivity=%d stick_curve=%s cstick_deadzone=%d cstick_sensitivity=%d invert_y=%d diagonal_run=%d rumble_strength=%d gyro=%s gyro_button=%s gyro_speed=%d/%d gyro_invert_y=%d touch_controls=%d touch_size=%d touch_opacity=%d touch_layout=%s state_slot=%d achievements=%d ra_account=%s ra_notifications=%d ra_encore=%d",
-             s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.fullCpuSpeed, s.hudEdges,
+             s.discPath.empty() ? "-" : s.discPath.c_str(), s.disc2Path.empty() ? "-" : s.disc2Path.c_str(), s.launcher, s.checkUpdates, s.discordPresence, s.fullscreen, resolutionName(s.resolution), s.msaa, kDlssKeys[std::clamp(s.dlss, 0, kDlssModes - 1)], s.anisotropy, aspectName(s.aspect), s.fps, s.ubershaders, s.precompileShaders, s.fullCpuSpeed, s.hudEdges,
              s.tileMenus, s.gameDither, s.crtGamma, s.hdr, s.hdrPeak, s.hdrPaper, s.showFps, kOverlayPlaceNames[std::clamp(s.gameTime, 0, kOverlayPlaceCount - 1)],
              kOverlayPlaceNames[std::clamp(s.inputDisplay, 0, kOverlayPlaceCount - 1)], s.skipCredits, s.vsync < 0 ? "auto" : s.vsync ? "on" : "off", s.pauseInMenu, s.confineMouse, s.volume, s.backgroundAudio, speakersName(s.speakers), s.noLetterbox, s.crawlShade, s.startDisc,
              kLanguageNames[std::clamp(s.language, 0, kLanguageCount - 1)], chars::kList[std::clamp(s.playAs, 0, chars::kCount - 1)].key, s.controllerPort,
@@ -365,6 +373,9 @@ bool save() {
     fprintf(f, "resolution=%d\n", int(s.resolution));
     fprintf(f, "# multisample anti-aliasing: 1 off, 4 (4x); from the next start\n");
     fprintf(f, "msaa=%d\n", s.msaa);
+    fprintf(f, "# NVIDIA DLSS (RTX cards, Direct3D 12), in place of multisampling: off, dlaa, quality, balanced, performance,\n"
+               "# ultra_performance\n");
+    fprintf(f, "dlss=%s\n", kDlssKeys[std::clamp(s.dlss, 0, kDlssModes - 1)]);
     fprintf(f, "# anisotropic filtering forced on: 1 off (the game's own), 2, 4, 8, 16\n");
     fprintf(f, "anisotropy=%d\n", s.anisotropy);
     fprintf(f, "# 0 4:3, 1 16:9, 2 16:10, 3 21:9, 4 32:9, 6 48:9 (three screens), 5 match the window (at most 48:9)\n");
@@ -536,6 +547,11 @@ const char* hotkeyDefault(int action, bool pad) {
     static const Settings d;
     if (action < 0 || action >= HkCount) return "";
     return pad ? d.hotkeyPad[action].c_str() : d.hotkeyKeys[action].c_str();
+}
+
+const char* dlssName(int mode) {
+    static const char* const names[kDlssModes] = {"OFF", "DLAA", "QUALITY", "BALANCED", "PERFORMANCE", "ULTRA PERFORMANCE"};
+    return names[std::clamp(mode, 0, kDlssModes - 1)];
 }
 
 const char* resolutionName(Resolution r) {

@@ -211,6 +211,19 @@
       "defaults": { "msaa": "1" }
     },
     {
+      "id": "dlss", "label": "NVIDIA DLSS", "group": "Display",
+      "help": "Smooth, steady edges and detail, in place of MSAA. Windows with a GeForce RTX card only. DLAA: the best picture; the others draw the 3D picture smaller for speed.",
+      "choices": [
+        { "label": "Off", "set": { "dlss": "off" } },
+        { "label": "DLAA", "set": { "dlss": "dlaa" } },
+        { "label": "Quality", "set": { "dlss": "quality" } },
+        { "label": "Balanced", "set": { "dlss": "balanced" } },
+        { "label": "Performance", "set": { "dlss": "performance" } },
+        { "label": "Ultra Performance", "set": { "dlss": "ultra_performance" } }
+      ],
+      "defaults": { "dlss": "off" }
+    },
+    {
       "id": "anisotropy", "label": "Anisotropic filtering", "group": "Display",
       "help": "Keeps textures sharp at steep angles. Off: only where the game asks for it.",
       "choices": [
