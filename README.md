@@ -256,7 +256,7 @@ where others can upvote them. What to have at hand for a bug report:
   - Android: `Android/data/io.github.gminustwo.mgssnakes/files/logs` (over USB from a PC)
   - Started from RecompLauncher: the **Log folder** button on the game's page there
 
-  It lists your settings, the frame rate every 30 seconds, and what the game was doing in a
+  It lists your settings, the frame rate and memory use every 30 seconds, and what the game was doing in a
   freeze or a crash. It also shows folder paths, which can include your user name: edit those
   out if you like.
 - **Your setup**: the controller (and whether Steam starts the game), your display and aspect

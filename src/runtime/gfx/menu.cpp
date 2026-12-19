@@ -3184,10 +3184,10 @@ void pageMods(settings::Settings& s) {
         }
     }
     if (toggleRow("Prefetch textures", s.prefetchTextures,
-                  s_launcher ? "Loads the texture packs into memory before the game starts (up to half the RAM, as "
-                               "Dolphin): textures appear sharp the first time."
-                             : "Loads the texture packs into memory before the game starts (up to half the RAM, as "
-                               "Dolphin): textures appear sharp the first time. Takes effect at the next start.")) {
+                  s_launcher ? "Loads the texture packs into memory before the game starts: textures appear sharp the first "
+                               "time. A big pack takes several GB more (up to half the RAM): leave it off with 16 GB or less."
+                             : "Loads the texture packs into memory before the game starts: textures appear sharp the first "
+                               "time. A big pack takes several GB more (up to half the RAM): leave it off with 16 GB or less. Takes effect at the next start.")) {
         s_changed = true;
         if (s_launcher) mods::reloadTextures();  // (the game has not started: this start gets it)
     }

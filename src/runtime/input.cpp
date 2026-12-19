@@ -1253,10 +1253,19 @@ int takeLook(float& acc) {
 // let go for 4 frames - The Twin Snakes fires on letting go - then held again while the right button
 // still is), the right button let go without a shot puts the weapon down (the lower step: Y with the
 // weapon held, lowerWeapon). The left button without the right one punches. Returns the game's buttons.
-u16 aimWithMouse(bool rmb, bool lmb, bool active) {
+// plain: the right button is the weapon button and nothing else. In Ocelot's torture the game counts
+// its presses, and the lower step after each one kept the next away for 10 frames: 3 to 4 presses a
+// second got through, whatever the player did, and nobody can resist with that (issue #82).
+u16 aimWithMouse(bool rmb, bool lmb, bool active, bool plain) {
     static bool rmbWas = false, lmbWas = false;
     static int fireFrames = 0;  // frames the weapon button is still let go after a shot
     u16 b = 0;
+    if (plain) {
+        fireFrames = 0;
+        rmbWas = false;  // (no lower step for a press the torture had)
+        lmbWas = lmb;
+        return rmb ? PAD_BUTTON_A : 0;
+    }
     const bool lmbPressed = lmb && !lmbWas;
     static int lines = 0;
     if (rmb) {
@@ -1421,7 +1430,7 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
         if (held(KbmCrawl)) b |= PAD_BUTTON_X;
         if (held(KbmPunch)) b |= PAD_BUTTON_B;
         if (held(KbmUse)) b |= PAD_BUTTON_Y;
-        if (st.aimMouse) b |= aimWithMouse(rmb, lmb, s_kbmActive);
+        if (st.aimMouse) b |= aimWithMouse(rmb, lmb, s_kbmActive, tortureRunning());
         else if (held(KbmWeapon)) b |= PAD_BUTTON_A;
         if (held(KbmFirst)) b |= PAD_TRIGGER_Z;
         if (held(KbmItems)) {

@@ -39,6 +39,7 @@
 #include "hw/gx_fifo.h"  // (padState)
 #include "hw/musyx_dsp.h"
 #include "runtime.h"
+#include "sysinfo.h"
 
 namespace rt {
 
@@ -711,6 +712,7 @@ void perfLog(const PerfWindow& w, u64 now, const char* note) {
          std::clamp(busy, 0.0, 100.0), clockText(w).c_str(), double(w.present) * 1000.0 / double(kTbClock) / frames,
          double(g_auroraWaitTb - w.auroraWaitAtStart) * 1000.0 / double(kTbClock) / frames, displayMs,
          presentModeName(aurora_get_present_mode()), levelByte(), audio::perfText().c_str());
+    sysinfo::logMemory();
 }
 
 void profilerStart() {

@@ -8,17 +8,20 @@
 #include <SDL3/SDL_video.h>
 #include <aurora/aurora.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dxgi1_6.h>
 #include <intrin.h>
+#include <psapi.h>
 #include <tlhelp32.h>
 #else
 #if defined(__x86_64__) || defined(__i386__)
@@ -30,6 +33,7 @@
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #else
+#include <dirent.h>
 #include <sys/sysinfo.h>
 #endif
 #include <unistd.h>
@@ -139,10 +143,10 @@ std::string startedBy() {
 }
 
 #ifdef _WIN32
-// The adapter Aurora asks Dawn for (high performance): its name, driver and video memory.
-std::string gpuLine() {
+// The adapter Aurora asks Dawn for (high performance), the caller's to release; nullptr: none
+IDXGIAdapter1* renderAdapter() {
     IDXGIFactory1* f1 = nullptr;
-    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&f1)))) return "GPU: DXGI not available";
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&f1)))) return nullptr;
     IDXGIAdapter1* ad = nullptr;
     IDXGIFactory6* f6 = nullptr;
     if (SUCCEEDED(f1->QueryInterface(__uuidof(IDXGIFactory6), reinterpret_cast<void**>(&f6)))) {
@@ -152,6 +156,12 @@ std::string gpuLine() {
     }
     if (!ad) f1->EnumAdapters1(0, &ad);
     f1->Release();
+    return ad;
+}
+
+// its name, driver and video memory
+std::string gpuLine() {
+    IDXGIAdapter1* ad = renderAdapter();
     if (!ad) return "GPU: no adapter";
     DXGI_ADAPTER_DESC1 d{};
     ad->GetDesc1(&d);
@@ -177,7 +187,138 @@ std::string gpuLine() {
 }
 #endif
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+// A "<name>: <n> kB" (or KiB, MiB, plain bytes) line's value in MiB, from a /proc text; -1 without one
+double procMiB(const std::string& text, const char* name) {
+    const std::string key = std::string(name) + ":";
+    for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + 1)) {
+        if (at && text[at - 1] != '\n') continue;
+        char unit[8] = "";
+        unsigned long long n = 0;
+        if (sscanf(text.c_str() + at + key.size(), " %llu %7s", &n, unit) < 1) return -1;
+        const double v = double(n);
+        return unit[0] == 'k' || unit[0] == 'K' ? v / 1024 : unit[0] == 'M' ? v : unit[0] == 'G' ? v * 1024 : v / 1048576;
+    }
+    return -1;
+}
+std::string procText(const char* path) {
+    std::string s;
+    if (FILE* f = fopen(path, "r")) {
+        char b[1024];
+        for (size_t n; s.size() < 32768 && (n = fread(b, 1, sizeof b, f)) > 0;) s.append(b, n);
+        fclose(f);
+    }
+    return s;
+}
+
+// The video memory the kernel's graphics driver counts for this program (its DRM files' fdinfo; amdgpu,
+// i915, xe, nouveau...): on the card, and in the PC's own memory (a Steam Deck uses both, and neither is
+// counted with the program's). Two files of one client are the same memory. False: the driver tells none
+// (NVIDIA's own, Android's).
+bool drmMemory(double& card, double& shared) {
+    card = shared = 0;
+    bool any = false;
+    std::vector<std::string> clients;
+    DIR* d = opendir("/proc/self/fd");
+    if (!d) return false;
+    while (const dirent* e = readdir(d)) {
+        char path[64], link[64];
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        snprintf(path, sizeof path, "/proc/self/fd/%.10s", e->d_name);
+        const ssize_t n = readlink(path, link, sizeof link - 1);
+        if (n <= 0) continue;
+        link[n] = 0;
+        if (strncmp(link, "/dev/dri/", 9) != 0) continue;
+        snprintf(path, sizeof path, "/proc/self/fdinfo/%.10s", e->d_name);
+        const std::string t = procText(path);
+        const size_t at = t.find("drm-client-id:");
+        const std::string id = at == std::string::npos ? path : t.substr(at, t.find('\n', at) - at);
+        if (std::find(clients.begin(), clients.end(), id) != clients.end()) continue;
+        clients.push_back(id);
+        const auto value = [&](const char* region) {  // (resident: the newer name for what "memory" was)
+            const double m = procMiB(t, (std::string("drm-memory-") + region).c_str());
+            return m >= 0 ? m : procMiB(t, (std::string("drm-resident-") + region).c_str());
+        };
+        for (const char* region : {"vram", "vram0", "local0"})
+            if (const double m = value(region); m >= 0) card += m, any = true;
+        for (const char* region : {"gtt", "system", "system0"})
+            if (const double m = value(region); m >= 0) shared += m, any = true;
+    }
+    closedir(d);
+    return any;
+}
+#endif
+
 }  // namespace
+
+// With each perf line (issue #79: does the program's memory grow while it runs? no log could say). What
+// counts is the memory that is the program's own - a leak shows there - not files mapped or shared.
+void logMemory() {
+    std::string s;
+    char b[192];
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS_EX pm{};
+    pm.cb = sizeof pm;
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof pm)) return;
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof ms;
+    GlobalMemoryStatusEx(&ms);
+    snprintf(b, sizeof b, "the program's own %llu MiB (most %llu), %llu MiB in RAM with shared memory",
+             (unsigned long long)(pm.PrivateUsage >> 20), (unsigned long long)(pm.PeakPagefileUsage >> 20),
+             (unsigned long long)(pm.WorkingSetSize >> 20));
+    s = b;
+    static IDXGIAdapter3* const adapter = [] {  // (kept: finding it takes milliseconds)
+        IDXGIAdapter3* a3 = nullptr;
+        if (IDXGIAdapter1* a = renderAdapter()) {
+            a->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&a3));
+            a->Release();
+        }
+        return a3;
+    }();
+    DXGI_QUERY_VIDEO_MEMORY_INFO own{}, pc{};
+    if (adapter && SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &own))) {
+        adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &pc);
+        snprintf(b, sizeof b, "; video memory %llu MiB (of the %llu it may use), %llu MiB of the PC's",
+                 (unsigned long long)(own.CurrentUsage >> 20), (unsigned long long)(own.Budget >> 20),
+                 (unsigned long long)(pc.CurrentUsage >> 20));
+        s += b;
+    }
+    snprintf(b, sizeof b, "; the PC has %llu MiB free", (unsigned long long)(ms.ullAvailPhys >> 20));
+    s += b;
+#elif defined(__APPLE__)
+    task_vm_info_data_t vm{};
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vm), &n) != KERN_SUCCESS) return;
+    static u64 most = 0;  // (as seen here, every 30 s)
+    most = std::max(most, u64(vm.phys_footprint));
+    snprintf(b, sizeof b, "the program's own %llu MiB (most %llu), its graphics included", (unsigned long long)(vm.phys_footprint >> 20),
+             (unsigned long long)(most >> 20));
+    s = b;
+#else
+    const std::string st = procText("/proc/self/status"), mi = procText("/proc/meminfo");
+    const double anon = procMiB(st, "RssAnon"), rss = procMiB(st, "VmRSS");
+    if (rss < 0) return;
+    static double most = 0;  // (as seen here, every 30 s: the kernel's VmHWM counts mapped files too)
+    const double own = anon >= 0 ? anon : rss, swap = procMiB(st, "VmSwap");
+    most = std::max(most, own);
+    snprintf(b, sizeof b, "the program's own %.0f MiB (most %.0f), %.0f MiB in RAM with files and shared memory", own, most, rss);
+    s = b;
+    if (swap >= 1) {
+        snprintf(b, sizeof b, ", %.0f MiB swapped out", swap);
+        s += b;
+    }
+    double card = 0, shared = 0;
+    if (drmMemory(card, shared)) {
+        snprintf(b, sizeof b, "; video memory %.0f MiB, %.0f MiB of the PC's", card, shared);
+        s += b;
+    }
+    if (const double free = procMiB(mi, "MemAvailable"); free >= 0) {
+        snprintf(b, sizeof b, "; the PC has %.0f MiB free", free);
+        s += b;
+    }
+#endif
+    logf("mem", "%s", s.c_str());
+}
 
 void logStart() {
     // (R2_RELEASE_BUILD reaches update.cpp only: asked from there)

@@ -191,6 +191,7 @@ namespace android {
 std::string pickDocument();
 std::string openDocument(const std::string& uri);
 void rememberDisc(int number, const std::string& uri);
+std::string callString(const char* name);  // a static method of the activity that returns a String
 }  // namespace android
 #endif
 // --- releases of the game (region.cpp) --------------------------------------------------------
@@ -234,6 +235,7 @@ bool firstPersonAim();                        // hle_game.cpp: in play, the view
 void firstPersonTurn(float yaw, float pitch);
 bool gamePaused();                            // hle_game.cpp: the pause screen is up (HudWindowFlags 0x40000)
 bool snakeAgainstWall();                      // hle_game.cpp: in play, Snake is up against a wall (his actor's +0x220)
+bool tortureRunning();                        // hle_game.cpp: in play, a session of Ocelot's torture is running
 // hle_game.cpp: in play, the item window is open (-1, at the left), the weapon window (1, right), 0 neither;
 // *opening: that window is still opening (the usual HUD drawn with it)
 int hudWindowSide(bool* opening = nullptr);
