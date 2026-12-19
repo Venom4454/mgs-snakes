@@ -191,6 +191,7 @@ namespace android {
 std::string pickDocument();
 std::string openDocument(const std::string& uri);
 void rememberDisc(int number, const std::string& uri);
+std::string callString(const char* name);  // a static method of the activity that returns a String
 }  // namespace android
 #endif
 // --- releases of the game (region.cpp) --------------------------------------------------------
