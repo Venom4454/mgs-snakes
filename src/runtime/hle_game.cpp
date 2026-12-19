@@ -338,6 +338,10 @@ u32 statusRecord() {
     const u32 ammo = ammoPtr ? rd32(ammoPtr) : 0;
     return isMem1(ammo) && ammo >= 0x80000000u + recOff(kAmmoInRecord) ? ammo - recOff(kAmmoInRecord) : 0;
 }
+u32 statusField(u32 usaOffset) {
+    const u32 rec = statusRecord();
+    return rec ? rec + recOff(usaOffset) : 0;
+}
 
 // The game's own play time (issue #64): the status record's counter, 60 a second - the European
 // release counts 50 (its save screen divides by that, then by 60 and 3600; USA and Japan by 60).
@@ -483,9 +487,13 @@ void cheatsTick() {
 // user's state with that field held full from outside - the rounds end ("Oh, we're not finished
 // yet", then "You're a strong man ... that's enough for now") with no button pressed.
 constexpr u32 kTortureLife = 0x5F2;
+static u32 s_tortureAt = 0;  // the retrace of its last update
+bool tortureRunning() { return s_inPlay && s_tortureAt && viRetraceCount() - s_tortureAt < 10; }
 void hle_TortureUpdate(Ctx& c) {
     static const GuestFn orig = lookupOrig(gameSym("TortureUpdate"));
     if (!orig) fatal("hle_TortureUpdate: TortureUpdate is not hooked at its symbols.txt address");
+    if (!tortureRunning()) logf("state", "Ocelot's torture");
+    s_tortureAt = viRetraceCount();
     const u32 obj = c.r[3];
     const bool on = settings::get().passTorture && isMem1(obj) && isMem1(obj + kTortureLife + 2);
     const u32 rec = on ? statusRecord() : 0;

@@ -107,8 +107,9 @@ else()
 endif()
 file(GLOB R2_CONFIG "${CMAKE_SOURCE_DIR}/config/GGSEA4/*.txt")
 set(R2_REGIONS GGSEA4)
+option(R2_USA_ONLY "Development: only the USA release (a third of the generated code to compile)" OFF)
 foreach(_id ${R2_REGIONS_OTHER})
-    if(R2_DOL_${_id})
+    if(R2_DOL_${_id} AND NOT R2_USA_ONLY)
         list(APPEND R2_REGIONS ${_id})
     endif()
 endforeach()
@@ -273,6 +274,7 @@ set(R2_RUNTIME_SOURCES
     src/runtime/settings.cpp
     src/runtime/hle_game.cpp
     src/runtime/game_text.cpp
+    src/runtime/character_swap.cpp
     src/runtime/mods.cpp
     src/runtime/codes.cpp
     src/runtime/code_patch.cpp

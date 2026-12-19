@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <string>
@@ -38,6 +39,7 @@
 #include "hw/gx_fifo.h"  // (padState)
 #include "hw/musyx_dsp.h"
 #include "runtime.h"
+#include "sysinfo.h"
 
 namespace rt {
 
@@ -476,6 +478,33 @@ void clockTick(PerfWindow& w, u64 now, bool slowFrame) {
     }
 }
 
+#ifdef __ANDROID__
+// Android: SDL_GetPowerInfo asks Java (JNI), and this runs on a guest thread's fiber, whose stack
+// ART does not know: it takes the call for a stack overflow (StackOverflowError) and aborts the app,
+// at the first frame-rate line 30 s in (issues #78, #81). A thread of its own asks, every 30 s, and
+// the log takes its last answer (none yet: no battery text).
+std::atomic<int> s_powerState{SDL_POWERSTATE_UNKNOWN};
+std::atomic<int> s_powerPercent{-1};
+SDL_PowerState powerInfo(int* percent) {
+    static std::once_flag started;
+    std::call_once(started, [] {
+        std::thread([] {
+            for (;;) {
+                int p = -1;
+                const SDL_PowerState st = SDL_GetPowerInfo(nullptr, &p);
+                s_powerPercent = p;
+                s_powerState = st;
+                std::this_thread::sleep_for(std::chrono::seconds(30));
+            }
+        }).detach();
+    });
+    *percent = s_powerPercent;
+    return SDL_PowerState(s_powerState.load());
+}
+#else
+SDL_PowerState powerInfo(int* percent) { return SDL_GetPowerInfo(nullptr, percent); }
+#endif
+
 std::string clockText(const PerfWindow& w) {
     if (!w.clocks) return {};
     char b[96];
@@ -486,7 +515,7 @@ std::string clockText(const PerfWindow& w) {
         s += b;
     }
     int percent = -1;
-    if (SDL_GetPowerInfo(nullptr, &percent) == SDL_POWERSTATE_ON_BATTERY) {
+    if (powerInfo(&percent) == SDL_POWERSTATE_ON_BATTERY) {
         snprintf(b, sizeof b, ", on battery (%d%%)", percent);
         s += b;
     }
@@ -683,6 +712,7 @@ void perfLog(const PerfWindow& w, u64 now, const char* note) {
          std::clamp(busy, 0.0, 100.0), clockText(w).c_str(), double(w.present) * 1000.0 / double(kTbClock) / frames,
          double(g_auroraWaitTb - w.auroraWaitAtStart) * 1000.0 / double(kTbClock) / frames, displayMs,
          presentModeName(aurora_get_present_mode()), levelByte(), audio::perfText().c_str());
+    sysinfo::logMemory();
 }
 
 void profilerStart() {

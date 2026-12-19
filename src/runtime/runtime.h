@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "ctx.h"
@@ -166,6 +167,20 @@ bool discSetSecond(const std::string& path);             // disc 2 as the player
 // disc 2 for this disc 1: the one chosen (setting disc2_path, any folder), else next to disc 1, else
 // in the usual folders; "" if none. *note: why the one chosen before cannot be used.
 std::string discFindSecondFor(const std::string& first, std::string* note = nullptr);
+// Android (threads.cpp): calls that reach Java (JNI) made on the game thread's own stack. The guest's
+// threads run on fibers whose stacks ART does not know: a JNI call from one fails with a
+// StackOverflowError and the call quietly does nothing (the cursor, a link, the restart), or, where
+// another JNI call follows with that pending, the app aborts. Direct when already on the thread's
+// stack (another thread, the root, before the first fiber). Elsewhere a plain call.
+#ifdef __ANDROID__
+void onThreadStack(void (*fn)(void*), void* arg);
+template <class F> void onThreadStack(F&& f) {
+    using Fn = std::remove_reference_t<F>;
+    onThreadStack([](void* p) { (*static_cast<Fn*>(p))(); }, const_cast<void*>(static_cast<const void*>(&f)));
+}
+#else
+template <class F> void onThreadStack(F&& f) { f(); }
+#endif
 #ifdef __ANDROID__
 // Android (main.cpp): disc images are documents from the system's picker, read through descriptors
 // ("fd:<n>" paths, which last one run). pickDocument shows the picker and waits for the choice (call
@@ -176,6 +191,7 @@ namespace android {
 std::string pickDocument();
 std::string openDocument(const std::string& uri);
 void rememberDisc(int number, const std::string& uri);
+std::string callString(const char* name);  // a static method of the activity that returns a String
 }  // namespace android
 #endif
 // --- releases of the game (region.cpp) --------------------------------------------------------
@@ -219,6 +235,8 @@ bool firstPersonAim();                        // hle_game.cpp: in play, the view
 void firstPersonTurn(float yaw, float pitch);
 bool gamePaused();                            // hle_game.cpp: the pause screen is up (HudWindowFlags 0x40000)
 bool snakeAgainstWall();                      // hle_game.cpp: in play, Snake is up against a wall (his actor's +0x220)
+u32 statusField(u32 usaOffset);                 // hle_game.cpp: a field of the game's status record by its USA offset, 0: no record
+bool tortureRunning();                        // hle_game.cpp: in play, a session of Ocelot's torture is running
 // hle_game.cpp: in play, the item window is open (-1, at the left), the weapon window (1, right), 0 neither;
 // *opening: that window is still opening (the usual HUD drawn with it)
 int hudWindowSide(bool* opening = nullptr);

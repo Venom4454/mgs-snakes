@@ -194,6 +194,9 @@ struct Settings {
     // game picks it at start, so a change applies from the next start. Voices stay English (Japan:
     // as on its disc).
     int language = 0;
+    // Play as another character (chars::kList index, character_list.h; 0 = Snake): his body is theirs,
+    // from the next stage load (character_swap.cpp)
+    int playAs = 0;
     // What Psycho Mantis finds on the memory card (hle_MantisReadCard): -1 the card as it is, 0-3
     // a save of Super Smash Bros. Melee / Super Mario Sunshine / The Wind Waker / Eternal Darkness,
     // 4 all four, 5 no memory card at all

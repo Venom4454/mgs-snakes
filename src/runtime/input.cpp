@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -151,6 +152,16 @@ void useAuroraKeyboard(int keyboardLayout) {
 // controller state itself comes from SDL events, which the window's event pump still delivers.
 std::mutex s_joyMutex;
 
+#ifdef __ANDROID__
+// Android: rumble reaches the motors through Java (SDL's haptic and controller calls, JNI), and the
+// game asks for it on a guest thread's fiber, whose stack ART does not know: it took the call for a
+// stack overflow (StackOverflowError) and aborted the app at the game's first vibration, a touch
+// player's phone included (e7ad05b). The game thread only marks the change; the input thread
+// (joystickThread, a thread of its own) applies it.
+std::atomic<bool> s_rumbleDirty{false};
+void applyRumble();
+#endif
+
 void joystickThread() {
 #ifdef _WIN32
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
@@ -176,6 +187,9 @@ void joystickThread() {
         {
             std::lock_guard lock(s_joyMutex);
             SDL_UpdateJoysticks();
+#ifdef __ANDROID__
+            if (s_rumbleDirty.exchange(false)) applyRumble();  // (set only with Aurora's pads up)
+#endif
         }
         const u64 t1 = tbNow();
         if (t1 - t0 > kTbClock / 10 && t1 - lastLog > kTbClock) {
@@ -255,6 +269,15 @@ void applyRumble() {  // JoystickAccess held
             PADControlMotor(i, cmd);
         }
     }
+}
+
+// The game thread's rumble change: applied now (JoystickAccess held), or on Android by the input thread
+void rumbleChanged() {
+#ifdef __ANDROID__
+    s_rumbleDirty = true;
+#else
+    applyRumble();
+#endif
 }
 
 // Port 1 follows the controller in use: one on no port that has a button pressed (or a trigger
@@ -664,7 +687,11 @@ void rumble(int chan, u32 cmd) {
         if (chan == port) chan = 0;
     }
     s_rumbleWant[chan] = cmd;
+#ifdef __ANDROID__
+    rumbleChanged();
+#else
     if (JoystickAccess joy; joy) applyRumble();  // else at the next poll
+#endif
 }
 
 int vibrationDevice() {
@@ -687,13 +714,21 @@ void setVibrationDevice(int which) {
 void previewRumble() {
     if (!s_pads) return;  // (no controllers yet)
     s_rumblePreviewEndTb = tbNow() + kTbClock / 4;
+#ifdef __ANDROID__
+    rumbleChanged();
+#else
     if (JoystickAccess joy; joy) applyRumble();
+#endif
 }
 
 void menuFrame() {
     setGrab(false);  // (the menu has the mouse: kbmApply keeps it in the window again in play)
     if (!s_rumblePreviewEndTb) return;
+#ifdef __ANDROID__
+    rumbleChanged();
+#else
     if (JoystickAccess joy; joy) applyRumble();
+#endif
 }
 
 namespace {
@@ -1202,7 +1237,7 @@ float scriptMotion(int code) {
 void setRelative(bool on) {
     if (on == s_relative) return;
     s_relative = on;
-    if (SDL_Window* w = aurora_get_window()) SDL_SetWindowRelativeMouseMode(w, on);
+    if (SDL_Window* w = aurora_get_window()) onThreadStack([&] { SDL_SetWindowRelativeMouseMode(w, on); });
 }
 
 
@@ -1218,10 +1253,19 @@ int takeLook(float& acc) {
 // let go for 4 frames - The Twin Snakes fires on letting go - then held again while the right button
 // still is), the right button let go without a shot puts the weapon down (the lower step: Y with the
 // weapon held, lowerWeapon). The left button without the right one punches. Returns the game's buttons.
-u16 aimWithMouse(bool rmb, bool lmb, bool active) {
+// plain: the right button is the weapon button and nothing else. In Ocelot's torture the game counts
+// its presses, and the lower step after each one kept the next away for 10 frames: 3 to 4 presses a
+// second got through, whatever the player did, and nobody can resist with that (issue #82).
+u16 aimWithMouse(bool rmb, bool lmb, bool active, bool plain) {
     static bool rmbWas = false, lmbWas = false;
     static int fireFrames = 0;  // frames the weapon button is still let go after a shot
     u16 b = 0;
+    if (plain) {
+        fireFrames = 0;
+        rmbWas = false;  // (no lower step for a press the torture had)
+        lmbWas = lmb;
+        return rmb ? PAD_BUTTON_A : 0;
+    }
     const bool lmbPressed = lmb && !lmbWas;
     static int lines = 0;
     if (rmb) {
@@ -1386,7 +1430,7 @@ void kbmApply(PADStatus& p, bool muted, bool padActive) {
         if (held(KbmCrawl)) b |= PAD_BUTTON_X;
         if (held(KbmPunch)) b |= PAD_BUTTON_B;
         if (held(KbmUse)) b |= PAD_BUTTON_Y;
-        if (st.aimMouse) b |= aimWithMouse(rmb, lmb, s_kbmActive);
+        if (st.aimMouse) b |= aimWithMouse(rmb, lmb, s_kbmActive, tortureRunning());
         else if (held(KbmWeapon)) b |= PAD_BUTTON_A;
         if (held(KbmFirst)) b |= PAD_TRIGGER_Z;
         if (held(KbmItems)) {
@@ -1604,7 +1648,7 @@ void poll() {
             triggerTest(st[0]);
         }
         memcpy(s_lastPads, st, sizeof st);
-        applyRumble();
+        rumbleChanged();
         shape();
         stickTest(st[0]);
         gyro::apply(st[0], true);

@@ -86,6 +86,12 @@ the quick ones: resume, the save state slot, save and load.
   changed this way gets an HD picture of its own, as the pack's are. Vibration goes from off to 200% (100% is
   the usual strength), and with the keyboard and mouse the pointer stays inside the game's window
   in play (GAME > "Keep mouse in window").
+- **Play as another character.** GAME > "Play as" puts Snake's moves on another character's body:
+  Meryl, Otacon, Liquid Snake, Revolver Ocelot, Sniper Wolf (also in her parka), Psycho Mantis,
+  Vulcan Raven, the Ninja, Kenneth Baker, the DARPA Chief, or a Genome Soldier (arctic gear,
+  parka, heavy armor or hazmat suit). The bodies are the game's own, read from your disc, with
+  their own hair, coats and belt gear in place of Snake's bandana and pouches. The change applies
+  at the next area or loaded save. Cutscenes keep Snake.
 - **Psycho Mantis.** Move the controller to port 2, 3 or 4 from the menu, and choose which games
   he finds on your memory card and how many saves he counts. The menu also has Meryl's codec
   frequency, for anyone without the case's back.
@@ -251,7 +257,7 @@ where others can upvote them. What to have at hand for a bug report:
   - Android: `Android/data/io.github.gminustwo.mgssnakes/files/logs` (over USB from a PC)
   - Started from RecompLauncher: the **Log folder** button on the game's page there
 
-  It lists your settings, the frame rate every 30 seconds, and what the game was doing in a
+  It lists your settings, the frame rate and memory use every 30 seconds, and what the game was doing in a
   freeze or a crash. It also shows folder paths, which can include your user name: edit those
   out if you like.
 - **Your setup**: the controller (and whether Steam starts the game), your display and aspect
