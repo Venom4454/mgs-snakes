@@ -393,7 +393,7 @@ extern bool g_trace;
 // release's own array, rt::<release>::g_fnFlags): traced, or its code changed by a mod or on the
 // disc (code_patch.cpp). fnEntry returns true when it ran the function itself (in the
 // interpreter); the recompiled body is skipped then. g_fnFlags here: the running release's array.
-enum : u8 { kFnTraced = 1, kFnChanged = 2 };
+enum : u8 { kFnTraced = 1, kFnChanged = 2, kFnSwitches = 4 };  // (kFnSwitches: threads.cpp, R2_FIBER_THREADS)
 extern u8* g_fnFlags;
 bool fnEntry(Ctx& c, u32 addr, u32 index);
 void traceFlagsApply();  // after g_trace was set: every function traced
@@ -405,4 +405,8 @@ Ctx& curCtx();
 
 }  // namespace rt
 
+#ifdef R2_FIBER_THREADS  // (the place it comes back to is threadSwitchEntry's, around the whole function)
+#define RT_SAVECTX_CALL(c, fn, jb) do { (void)(jb); fn(c); } while (0)
+#else
 #define RT_SAVECTX_CALL(c, fn, jb)                      do {                                                    if (rt_setjmp(&(jb))) {                                 rt::ctxResumed(rt::curCtx());                   } else {                                                (c).pendingJmp = &(jb);                             fn(c);                                          }                                               } while (0)
+#endif

@@ -23,6 +23,12 @@
 
 #include <unordered_map>
 #include <vector>
+#ifdef R2_FIBER_THREADS
+#include <condition_variable>
+#include <mutex>
+
+#include "host_thread.h"
+#endif
 
 #include "runtime.h"
 #include "savestate.h"
@@ -146,6 +152,10 @@ struct HostFiber {
     Ctx ctx{};
     u32 resumeCtx = 0;   // set by whoever switches to this fiber
     int id = 0;
+#ifdef R2_FIBER_THREADS
+    JmpBuf* savePlace = nullptr;  // where a context saved now comes back to (threadSwitchEntry)
+    bool switchBody = false;      // the next entry of SelectThread is the call threadSwitchEntry makes
+#endif
 };
 
 enum class Kind : u32 { Fresh, Running, Saved, Exc };
@@ -204,6 +214,99 @@ void setTebStack(void* base, void* limit, void* dealloc) {
 #endif
 }
 
+#ifdef R2_FIBER_THREADS
+// Fibers as host threads (R2_FIBER_THREADS: Snakes 360 in Xenia). Each fiber, and the root, is a host
+// thread of its own, and only one runs at a time: a switch wakes the thread switched to and waits
+// for its own turn. Xenia unwinds its own stack from a record of each thread's open calls, in the
+// order of their stack pointers: several stacks on one thread do not fit in it. The jumps within one
+// fiber's stack (exceptions, resuming a saved context) go to a call that is still open (rt_calljmp,
+// sjlj.cpp), the only kind it can unwind to. Save states are not made in this mode.
+struct Turn {
+    std::mutex m;
+    std::condition_variable cv;
+    bool go = false;
+    void give() {
+        {
+            std::lock_guard lk(m);
+            go = true;
+        }
+        cv.notify_one();
+    }
+    void take() {
+        std::unique_lock lk(m);
+        cv.wait(lk, [this] { return go; });
+        go = false;
+    }
+};
+struct FiberThread {
+    Turn turn;
+    HostThread thread;
+    JmpBuf* exitJb = nullptr;  // on the thread's own stack: where it ends
+    bool started = false, retire = false;
+};
+Turn s_rootTurn;
+FiberThread s_fiberThreads[kMaxFibers];
+
+FiberThread& threadOf(const HostFiber* f) { return s_fiberThreads[f - s_fibers]; }
+HostFiber* fiberOfJb(const JmpBuf* jb) {
+    for (HostFiber& f : s_fibers)
+        if (&f.jb == jb) return &f;
+    fatal("switch from an unknown jump buffer");
+}
+
+void fiberEntry(HostFiber* f);
+void fiberThreadMain(HostFiber* f) {
+    JmpBuf exitJb;
+    threadOf(f).exitJb = &exitJb;
+    rt_calljmp(&exitJb, [](void* p) {
+        HostFiber* const f = static_cast<HostFiber*>(p);
+        FiberThread& t = threadOf(f);
+        t.turn.take();
+        if (!t.retire) fiberEntry(f);  // (never returns: the game's threads end by switching away)
+    }, f);
+}
+
+// Waits for the caller's turn; a fiber whose guest thread ended ends its host thread then (retireThread).
+void takeTurn(JmpBuf* fromJb) {
+    if (fromJb == &s_root.jb) return s_rootTurn.take();
+    FiberThread& t = threadOf(fiberOfJb(fromJb));
+    t.turn.take();
+    if (t.retire) rt_longjmp(t.exitJb, 1);
+}
+void giveTurn(HostFiber* to) {
+    FiberThread& t = threadOf(to);
+    if (!t.started) {
+        t.started = true;
+        t.thread = HostThread(fiberThreadMain, to);
+    }
+    t.turn.give();
+}
+
+// Continues `to` where it was; returns when someone switches back to the caller.
+void switchStack(JmpBuf* fromJb, HostFiber* to) {
+    giveTurn(to);
+    takeTurn(fromJb);
+}
+void switchToRoot(JmpBuf* fromJb) {
+    s_rootTurn.give();
+    takeTurn(fromJb);
+}
+
+// A fiber back in the pool: its thread (waiting for a turn that would never come) ends first.
+void retireThread(HostFiber* f) {
+    FiberThread& t = threadOf(f);
+    if (!t.started) return;
+    t.retire = true;
+    t.turn.give();
+    t.thread.join();
+    t.retire = false;
+    t.started = false;
+    t.exitJb = nullptr;
+}
+
+void allocStack(HostFiber*) {}  // (each fiber's thread has a stack of its own)
+void initJb(HostFiber* f) { memset(&f->jb, 0, sizeof f->jb); }
+#else
 // Continues `to` where it was; returns when someone switches back to the caller (whose place
 // goes to *fromJb).
 void switchStack(JmpBuf* fromJb, HostFiber* to) {
@@ -240,6 +343,7 @@ void initJb(HostFiber* f) {
     f->jb.entry() = u64(&fiberEntry);
     f->jb.pc() = u64(&r2FiberTrampoline);
 }
+#endif
 
 void loadAll(Ctx& c, u32 ctx) {
     for (int i = 0; i < 32; i++) c.r[i] = rd32(ctx + kGpr + 4 * i);
@@ -294,6 +398,9 @@ int reclaimFibers() {
         if (live) continue;
         for (auto it = s_recs.begin(); it != s_recs.end();)  // its ended thread's Running record
             it = it->second.fiber == f ? s_recs.erase(it) : std::next(it);
+#ifdef R2_FIBER_THREADS
+        retireThread(f);
+#endif
         f->used = false;
         n++;
     }
@@ -360,7 +467,55 @@ HostFiber* newFiber() {
 
 }  // namespace
 
+#ifdef R2_FIBER_THREADS
+// Who has the turn, for a hang report (Snakes 360's watchdog)
+std::string threadsTurnState() {
+    std::string out;
+    char b[96];
+    snprintf(b, sizeof b, "current fiber %d; root %s", s_cur ? s_cur->id : -1, s_rootTurn.go ? "has a turn waiting" : "waits");
+    out += b;
+    for (u32 i = 0; i < kMaxFibers; i++) {
+        const FiberThread& t = s_fiberThreads[i];
+        if (!s_fibers[i].used && !t.started) continue;
+        snprintf(b, sizeof b, "; fiber %d%s%s%s", s_fibers[i].id, t.started ? "" : " (no thread)", t.turn.go ? " has a turn waiting" : "",
+                 &s_fibers[i] == s_cur ? " (current)" : "");
+        out += b;
+    }
+    return out;
+}
+#endif
+
 Ctx& curCtx() { return s_cur->ctx; }
+
+#ifdef R2_FIBER_THREADS
+// The OS's SelectThread saves the current thread's context (OSSaveContext, its only caller) and loads
+// the next one's; when the thread is loaded again OSSaveContext returns a second time and SelectThread
+// returns 0 to its caller. Here the whole function runs inside an rt_calljmp: loading the thread again
+// ends that call, and the rest of SelectThread - its way out - runs in the interpreter.
+bool threadSwitchEntry(Ctx& c, u32 addr) {
+    HostFiber* const f = s_cur;
+    if (f->switchBody) {  // the call below: the function itself
+        f->switchBody = false;
+        return false;
+    }
+    JmpBuf jb;
+    struct Call {
+        Ctx& c;
+        u32 addr;
+    } call{c, addr};
+    f->savePlace = &jb;
+    f->switchBody = true;
+    const int resumed = rt_calljmp(&jb, [](void* p) {
+        const Call& k = *static_cast<Call*>(p);
+        dispatch(k.c, k.addr);
+    }, &call);
+    if (resumed) {
+        ctxResumed(c);
+        interpretFunction(c, c.lr);
+    }
+    return true;
+}
+#endif
 
 // The running guest thread's calls (fatal errors): LR, then the return addresses its stack's
 // back chain holds (each frame's caller saved its LR at back chain + 4).
@@ -394,6 +549,16 @@ void threadsInit(Ctx*& boot) {
     s_log = envFlag("R2_IRQ_LOG");
     s_addrInitContextOrig = symAddr("OSInitContext");
     s_addrSaveContext = symAddr("OSSaveContext");
+#ifdef R2_FIBER_THREADS
+    const u32 select = symAddr("SelectThread");
+    bool found = false;
+    for (u32 i = 0; i < g_funcCount; i++)
+        if (select && g_funcTable[i].addr == select) {
+            g_fnFlags[i] |= kFnSwitches;
+            found = true;
+        }
+    if (!found) fatal("the OS's SelectThread is not known in this release");
+#endif
 }
 
 // The main thread from here on: the boot fiber runs the game; whenever a fiber hands control
@@ -422,6 +587,9 @@ void hle_OSSaveContext(Ctx& c) {
     const u32 ctx = c.r[3];
     GuestFn orig = lookupOrig(s_addrSaveContext);
     orig(c);  // writes the guest context exactly as the original does; r3 = 0
+#ifdef R2_FIBER_THREADS
+    c.pendingJmp = s_cur->savePlace;
+#endif
     s_recs[ctx] = Rec{s_cur, Kind::Saved, static_cast<JmpBuf*>(c.pendingJmp), nullptr};
     if (s_log) logf("ctx", "save %08X on fiber %d (jb %p, lr %08X)", ctx, s_cur->id, c.pendingJmp, c.lr);
     c.pendingJmp = nullptr;
@@ -509,7 +677,11 @@ void deliverExceptionTo(Ctx& c, u32 exc, u32 pc, u32 handlerFn, u32 arg, u32 sp)
     fr->pc = pc;
     fr->snapshot = c;
     s_recs[ctx] = Rec{s_cur, Kind::Exc, nullptr, fr};
+#ifdef R2_FIBER_THREADS
+    auto run = [&] {
+#else
     if (rt_setjmp(&fr->jb) == 0) {
+#endif
         const u32 handler = handlerFn ? handlerFn : rd32(0x80003000 + exc * 4);
         if (!handler) fatal("exception %u at %08X with no handler installed", exc, pc);
         c.srr0 = pc;
@@ -521,7 +693,12 @@ void deliverExceptionTo(Ctx& c, u32 exc, u32 pc, u32 handlerFn, u32 arg, u32 sp)
         if (sp) c.r[1] = sp;
         dispatch(c, handler);
         logf("irq", "exception %u handler %08X returned instead of loading a context", exc, handler);
+#ifdef R2_FIBER_THREADS
+    };
+    rt_calljmp(&fr->jb, [](void* p) { (*static_cast<decltype(run)*>(p))(); }, &run);
+#else
     }
+#endif
     // Back from the exception (OSLoadContext of ctx, or the handler returned).
     HostFiber* me = s_cur;
     if (s_resumeFrame) {

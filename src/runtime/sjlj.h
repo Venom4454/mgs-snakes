@@ -56,3 +56,8 @@ struct alignas(16) JmpBuf {
 
 extern "C" __attribute__((returns_twice)) int rt_setjmp(rt::JmpBuf* b);
 extern "C" [[noreturn]] void rt_longjmp(rt::JmpBuf* b, int v);
+#if defined(__powerpc__) && !defined(__powerpc64__)
+// fn(arg) with the caller's place in *b: 0 when fn returned, or the value of an rt_longjmp to b from inside
+// fn (then everything fn had open is gone). Returns once, unlike rt_setjmp (sjlj.cpp says why it is there).
+extern "C" int rt_calljmp(rt::JmpBuf* b, void (*fn)(void*), void* arg);
+#endif
