@@ -53,6 +53,11 @@ the quick ones: resume, the save state slot, save and load.
 - **CRT gamma.** The picture's gamma and colors moved toward how the game looked on a CRT TV (the
   filter MGSHDFix uses for the Master Collection), at full strength by default: DISPLAY > "CRT
   gamma correction" sets it from 0% (off) to 200%.
+- **NVIDIA DLSS.** On a GeForce RTX card (Windows, Direct3D 12), DISPLAY > "DLSS" smooths edges,
+  fences and textures (MSAA smooths the edges of objects only) and keeps them steady in motion.
+  DLAA works at the full internal resolution: the best picture. Quality, Balanced, Performance and
+  Ultra Performance draw the 3D picture smaller and scale it up, for speed at high resolutions. The
+  HUD, text, rain and snow are drawn over it at full size. Off by default; it takes the place of MSAA.
 - **HDR.** With the display in HDR mode, DISPLAY > HDR lets lights and glows go above the
   picture's white: on Windows (Use HDR in Windows' display settings), the Steam Deck (an OLED Deck
   or an HDR TV, with HDR on in Steam's display settings) and Linux desktops that offer HDR to games.
@@ -285,5 +290,5 @@ Bousendorfer. Rendering is [Aurora](https://github.com/encounter/aurora)'s.
 Twin Snakes Recomp is not affiliated with or endorsed by Konami, Silicon Knights or Nintendo.
 This repository contains no game code or data: you supply your own discs. Licensed under the MIT
 license (see `LICENSE`), which covers this repository's own code only, not the game's code that a
-build (and the prebuilt downloads) contain in recompiled form; third-party libraries keep their
+build (and the prebuilt downloads) contain in recompiled form; third-party libraries (NVIDIA DLSS among them, © NVIDIA Corporation) keep their
 own licenses.

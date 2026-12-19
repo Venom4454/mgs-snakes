@@ -52,6 +52,13 @@ for name, d in entries:
 if (build / "dxcompiler.dll").is_file():
     t = (root / "tools" / "licenses" / "dxc.txt").read_text(encoding="utf-8").strip()
     parts.append(f"{'=' * 78}\nDirectXShaderCompiler\n{'=' * 78}\n{t}")
+# Windows: NVIDIA DLSS (tools/fetch_dlss.ps1 fetched it with its license)
+if (build / "nvngx_dlss.dll").is_file():
+    t = (root / "build" / "deps_src" / "dlss_sdk" / "LICENSE.txt").read_text(encoding="utf-8", errors="replace").strip()
+    parts.append(f"{'=' * 78}\nNVIDIA DLSS (nvngx_dlss.dll)\n{'=' * 78}\n"
+                 "This software uses NVIDIA DLSS. (c) NVIDIA Corporation. NVIDIA, the NVIDIA logo, GeForce RTX and DLSS\n"
+                 "are trademarks and/or registered trademarks of NVIDIA Corporation in the U.S. and other countries.\n"
+                 f"nvngx_dlss.dll is NVIDIA's and distributed under its license:\n\n{t}")
 # (open() rather than write_text(newline=...), which needs Python 3.10: macOS's own python3 is 3.9)
 with open(out, "w", encoding="utf-8", newline="\n") as f:
     f.write("\n\n".join(parts) + "\n")

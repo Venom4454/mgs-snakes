@@ -1,0 +1,2062 @@
+diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
+index 51b8aee..59c5688 100644
+--- a/cmake/aurora_gx.cmake
++++ b/cmake/aurora_gx.cmake
+@@ -15,6 +15,7 @@ add_library(aurora_gx STATIC
+         lib/gfx/resource_cache.cpp
+         lib/gfx/dds_io.cpp
+         lib/gfx/tex_copy_conv.cpp
++        lib/gfx/temporal.cpp
+         lib/gfx/tex_palette_conv.cpp
+         lib/gfx/texture.cpp
+         lib/gfx/texture_format.cpp
+@@ -32,6 +33,7 @@ add_library(aurora_gx STATIC
+         lib/gx/readback.cpp
+         lib/gx/shader.cpp
+         lib/gx/shader_info.cpp
++        lib/gx/temporal.cpp
+         lib/gx/uber.cpp
+         lib/dolphin/gx/GXBump.cpp
+         lib/dolphin/gx/GXCull.cpp
+diff --git a/include/aurora/temporal.hpp b/include/aurora/temporal.hpp
+new file mode 100644
+index 0000000..b1502f7
+--- /dev/null
++++ b/include/aurora/temporal.hpp
+@@ -0,0 +1,64 @@
++#pragma once
++
++#include <cstdint>
++#include <memory>
++
++#include <webgpu/webgpu_cpp.h>
++
++// Temporal anti-aliasing / upscaling by the host (NVIDIA DLSS and the like). Aurora finds the 3D
++// scene of a frame - the perspective draws over the whole picture, up to where the 2D on top of it
++// starts - moves it by a subpixel offset every frame, and hands its color, depth and motion vectors
++// to the host when it ends; the host's output takes the scene's place and the rest of the frame
++// (HUD, text, copies of the picture) is drawn over it at the full size, untouched.
++//
++// Motion vectors: each draw is paired with its twin of the frame before (the same vertex data); the
++// transform most of them share is the camera's and gives every pixel its motion from its depth,
++// draws that moved otherwise (characters, doors) are drawn once more with their old matrices.
++namespace aurora::gfx {
++
++struct TemporalFrameInfo {
++  uint32_t renderWidth = 0, renderHeight = 0; // the scene as drawn
++  uint32_t outputWidth = 0, outputHeight = 0; // the scene as wanted
++  float jitterX = 0.f, jitterY = 0.f;         // how far the scene was moved right / down, in pixels as drawn
++  bool reset = false;                         // a cut: nothing of the frames before applies
++};
++
++/// One frame's textures. color (as drawn, color_format()), depth (R32Float, reversed: 0 is far) and
++/// motion (RG16Float: the way from a pixel to where it was in the frame before, in pixels as drawn,
++/// without the jitter) are written by Aurora, output (RGBA16Float) is read.
++class TemporalFrame {
++public:
++  virtual ~TemporalFrame() = default;
++  wgpu::Texture color, depth, motion, output;
++  /// Render worker: right before the commands that write color, depth and motion are submitted
++  virtual void open() = 0;
++  /// Render worker: right after; fills output
++  virtual void evaluate(const TemporalFrameInfo& info) = 0;
++  /// Render worker: after the commands that read output were submitted
++  virtual void close() = 0;
++};
++
++class TemporalUpscaler {
++public:
++  virtual ~TemporalUpscaler() = default;
++  /// Recording thread, before a frame: the size to draw the scene at for this output size.
++  /// False: this frame goes without.
++  virtual bool render_size(uint32_t outputWidth, uint32_t outputHeight, uint32_t& renderWidth,
++                           uint32_t& renderHeight) = 0;
++  /// Recording thread, at the scene's end. Null: the scene stays as drawn.
++  virtual std::shared_ptr<TemporalFrame> begin(const TemporalFrameInfo& info) = 0;
++};
++
++/// Recording thread, between frames; null turns it off. Only without MSAA (sample_count() == 1).
++void set_temporal_upscaler(TemporalUpscaler* upscaler) noexcept;
++
++struct TemporalStats {
++  uint64_t frames = 0;         // scenes handed to the host
++  uint32_t draws = 0;          // of the last one: 3D draws, of them paired, drawn again for their motion
++  uint32_t paired = 0, moving = 0;
++  uint32_t resets = 0;         // cuts so far
++  uint32_t renderWidth = 0, renderHeight = 0, outputWidth = 0, outputHeight = 0;
++};
++TemporalStats temporal_stats() noexcept;
++
++} // namespace aurora::gfx
+diff --git a/lib/gfx/encoding.cpp b/lib/gfx/encoding.cpp
+index 437a7a9..8b0b188 100644
+--- a/lib/gfx/encoding.cpp
++++ b/lib/gfx/encoding.cpp
+@@ -464,6 +464,11 @@ void encode_op(wgpu::CommandEncoder& cmd, FramePacket& frame, const FrameOp& op)
+       webgpu::resample(cmd, source, destination, resources().uniformBuffer, uniformRange.offset);
+     }
+     break;
++  case FrameOpType::Temporal:
++    if (op.temporalTask != nullptr) {
++      temporal::encode(cmd, frame, *op.temporalTask);
++    }
++    break;
+   }
+ }
+ } // namespace detail
+diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
+index 82e25ea..1e86af6 100644
+--- a/lib/gfx/frame.cpp
++++ b/lib/gfx/frame.cpp
+@@ -8,7 +8,9 @@
+ #include "tex_copy_conv.hpp"
+ #include "tex_palette_conv.hpp"
+ #include "texture_replacement.hpp"
++#include "temporal.hpp"
+ #include "../gx/gx.hpp"
++#include "../gx/temporal.hpp"
+ #ifdef AURORA_ENABLE_RMLUI
+ #include "../rmlui/pipeline.hpp"
+ #endif
+@@ -565,6 +567,8 @@ void shutdown() {
+     packet = {};
+   }
+   shutdown_recording();
++  gx::temporal::shutdown();
++  temporal::shutdown();
+   present::shutdown();
+   efb::shutdown();
+   g_resources.staticBindGroup = {};
+@@ -639,6 +643,7 @@ bool begin_frame() {
+   frame.stagingBuffer = *stagingSlot;
+   prepare_recording();
+   frame.efb = efb::prepare_frame();
++  gx::temporal::begin_frame(frame.efb);
+   size_t bufferOffset = 0;
+   const auto& stagingBuf = g_stagingBuffers[*stagingSlot];
+   const auto mapBuffer = [&](ByteBuffer& buf, uint64_t size) {
+@@ -657,6 +662,7 @@ bool begin_frame() {
+   }
+ 
+   begin_recording(frame, frameSlot);
++  gx::temporal::recording_started();
+   begin_pipeline_frame();
+   render_worker::enqueue_begin_frame(frame.frameId, [frameSlot] {
+     constexpr wgpu::CommandEncoderDescriptor EncoderDescriptor{.label = "Redraw encoder"};
+@@ -697,9 +703,11 @@ void end_frame(EndFrameCallback callback) {
+     g_resources.stats.lastIndexSize = stats.lastIndexSize;
+     g_resources.stats.lastStorageSize = stats.lastStorageSize;
+     g_resources.stats.lastTextureUploadSize = stats.lastTextureUploadSize;
++    temporal::before_submit(packet);
+     if (callback) {
+       callback(encoder, std::move(afterSubmitCallbacks));
+     }
++    temporal::after_submit(packet);
+     for (const auto& request : packet.presents) {
+       present::submit(request);
+     }
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+index fe0cac0..17ab623 100644
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -5,6 +5,7 @@
+ #include "tex_palette_conv.hpp"
+ #include "texture.hpp"
+ #include "efb.hpp"
++#include "temporal.hpp"
+ 
+ #include <array>
+ #include <cstddef>
+@@ -195,6 +196,7 @@ enum class FrameOpType : uint8_t {
+   EncoderTask,
+   Readback,
+   Resample,
++  Temporal,
+ };
+ 
+ struct FrameOp {
+@@ -205,6 +207,7 @@ struct FrameOp {
+   EncoderTask* encoderTask = nullptr;
+   ReadbackTask* readbackTask = nullptr;
+   ResampleTask* resampleTask = nullptr;
++  temporal::Task* temporalTask = nullptr;
+   StagingHighWater highWater;
+   std::vector<const TextureUpload*> textureUploads;
+ };
+@@ -218,6 +221,7 @@ struct FramePacket {
+   std::deque<EncoderTask> encoderTasks;
+   std::deque<ReadbackTask> readbackTasks;
+   std::deque<ResampleTask> resampleTasks;
++  std::deque<temporal::Task> temporalTasks;
+   std::vector<present::Request> presents;
+   std::deque<FrameOp> ops;
+   std::deque<TextureUpload> textureUploads;
+@@ -230,6 +234,9 @@ struct FramePacket {
+   ByteBuffer storage;
+   ByteBuffer textureUpload;
+   wgpu::CommandEncoder encoder;
++  // The commands up to the scene's end, submitted before the host's temporal upscaling runs
++  wgpu::CommandBuffer sceneCommands;
++  temporal::Task* sceneTask = nullptr;
+   std::vector<AfterSubmitCallback> afterSubmitCallbacks;
+   uint64_t frameId = 0;
+   uint32_t frameIndex = 0;
+diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
+index ce946cd..4f6a18d 100644
+--- a/lib/gfx/recording.cpp
++++ b/lib/gfx/recording.cpp
+@@ -265,6 +265,8 @@ FrameOp capture_frame_op(FramePacket& frame, FrameOpType type, uint32_t index) {
+           type == FrameOpType::Readback && index < frame.readbackTasks.size() ? &frame.readbackTasks[index] : nullptr,
+       .resampleTask =
+           type == FrameOpType::Resample && index < frame.resampleTasks.size() ? &frame.resampleTasks[index] : nullptr,
++      .temporalTask =
++          type == FrameOpType::Temporal && index < frame.temporalTasks.size() ? &frame.temporalTasks[index] : nullptr,
+       .highWater = current_high_water(frame),
+   };
+   op.textureUploads.reserve(op.highWater.textureUploadCount);
+@@ -565,7 +567,7 @@ void enqueue_op(FramePacket& frame, uint32_t opIndex) {
+   auto op = frame.ops[opIndex];
+   render_worker::enqueue_encode_pass(frame.frameId, opIndex, [packet = &frame, op = std::move(op)] {
+     if (op.renderPass == nullptr && op.textureCopy == nullptr && op.encoderTask == nullptr &&
+-        op.readbackTask == nullptr && op.resampleTask == nullptr) {
++        op.readbackTask == nullptr && op.resampleTask == nullptr && op.temporalTask == nullptr) {
+       return;
+     }
+     encode_op(packet->encoder, *packet, op);
+@@ -1470,6 +1472,64 @@ bool push_readback_op(std::shared_ptr<readback::Job> job, bool efbSource) {
+   return true;
+ }
+ 
++bool retarget_efb(const efb::State& efb) {
++  if (!g_recorder.active() || g_recorder.currentRenderPass == UINT32_MAX || g_recorder.inOffscreen) {
++    return false;
++  }
++  auto& frame = current_frame_packet();
++  auto& pass = current_render_passes()[g_recorder.currentRenderPass];
++  if (pass.hasDraws) {
++    return false;
++  }
++  frame.efb.color = efb.color;
++  frame.efb.resolvedColor = efb.resolvedColor;
++  frame.efb.depth = efb.depth;
++  set_efb_targets(pass);
++  for (uint32_t i = 0; i < pass.colorAttachmentCount; ++i) {
++    pass.colorAttachments[i].clear = true;
++    pass.colorAttachments[i].loadOp = wgpu::LoadOp::Undefined;
++  }
++  pass.colorAttachments[SceneColorAttachmentIndex].clearValue = gx::g_gxState.clearColor;
++  pass.clearDepth = true;
++  pass.clearDepthValue = gx::clear_depth_value();
++  return true;
++}
++
++bool push_temporal_task(temporal::Task task, const efb::State* full) {
++  if (!g_recorder.active() || g_recorder.currentRenderPass == UINT32_MAX || g_recorder.inOffscreen) {
++    return false;
++  }
++  auto& frame = current_frame_packet();
++  auto& scenePass = current_render_passes()[g_recorder.currentRenderPass];
++  scenePass.presentConsumer = true; // (its contents go on)
++  scenePass.discardable = false;
++  task.sceneColor = frame.efb.color;
++  task.sceneDepth = frame.efb.depth;
++  if (full != nullptr) {
++    frame.efb.color = full->color;
++    frame.efb.resolvedColor = full->resolvedColor;
++    frame.efb.depth = full->depth;
++    frame.efb.normal = full->normal;
++    frame.efb.layout = full->layout;
++  }
++  task.scaled = full != nullptr;
++  task.color = frame.efb.color;
++  task.depth = frame.efb.depth;
++  enqueue_pass(frame, g_recorder.currentRenderPass);
++
++  const auto taskIndex = static_cast<uint32_t>(frame.temporalTasks.size());
++  frame.temporalTasks.push_back(std::move(task));
++  const auto opIndex = static_cast<uint32_t>(frame.ops.size());
++  frame.ops.emplace_back(capture_frame_op(frame, FrameOpType::Temporal, taskIndex));
++  enqueue_op(frame, opIndex);
++
++  resume_pass_loading(scenePass);
++  if (full != nullptr) {
++    set_efb_targets(current_render_passes()[g_recorder.currentRenderPass]);
++  }
++  return true;
++}
++
+ bool push_encoder_task(EncoderTaskId type, const void* payload, size_t payloadSize) {
+   if (type == InvalidEncoderTask) {
+     Log.warn("push_encoder_task: invalid encoder task type");
+diff --git a/lib/gfx/recording.hpp b/lib/gfx/recording.hpp
+index 4653c44..4e14827 100644
+--- a/lib/gfx/recording.hpp
++++ b/lib/gfx/recording.hpp
+@@ -1,6 +1,8 @@
+ #pragma once
+ 
+ #include "types.hpp"
++#include "efb.hpp"
++#include "temporal.hpp"
+ #include "../imgui.hpp"
+ 
+ #include <cstddef>
+@@ -110,6 +112,11 @@ Range push_texture_data(const uint8_t* data, uint32_t bytesPerRow, uint32_t rows
+ // A draw that does not fit is dropped (note_dropped_draw) instead of overflowing the buffers.
+ bool frame_has_room(size_t verts, size_t indices, size_t uniforms, size_t storage) noexcept;
+ void note_dropped_draw() noexcept;
++// The 3D scene ends here (../gx/temporal.cpp): the pass so far is closed, the task runs, and the frame goes
++// on over its result - in `full`'s frame buffer if the scene was drawn into a smaller one.
++bool push_temporal_task(temporal::Task task, const efb::State* full);
++// Before the first draw of a picture: it goes into this frame buffer instead, cleared. False: too late.
++bool retarget_efb(const efb::State& efb);
+ 
+ template <typename DrawData>
+ void push_draw_command(DrawData data);
+diff --git a/lib/gfx/temporal.cpp b/lib/gfx/temporal.cpp
+new file mode 100644
+index 0000000..9451fc6
+--- /dev/null
++++ b/lib/gfx/temporal.cpp
+@@ -0,0 +1,523 @@
++#include "temporal.hpp"
++
++#include "frame.hpp"
++#include "frame_packet.hpp"
++#include "tex_copy_conv.hpp"
++#include "../gx/wgsl_helpers.hpp"
++#include "../internal.hpp"
++#include "../webgpu/gpu_prof.hpp"
++
++#include <string>
++#include <utility>
++
++namespace aurora::gfx::temporal {
++namespace {
++using webgpu::g_device;
++using webgpu::g_queue;
++
++// The words of the storage buffer from imm.header: 0-15 the way from a pixel (x, y in NDC, its depth,
++// 1) to its clip position of the frame before, row by row; 16-19 the scene's size in pixels, the
++// jitter in pixels.
++// From imm.draw, for a moving draw: 0 position type | component type << 8 | components << 16 |
++// fraction << 24; 1 its offset in the vertex | vertex size << 8 | array stride << 16 | little endian
++// << 24; 2 the array's start; 3 the first vertex; 4 the matrix index's offset in the vertex + 1 (0: one
++// matrix); 8-23 the projection, 24-39 the one of the frame before (rows); 40-41 the depth range;
++// 44 on: the matrices (rows), then those of the frame before.
++constexpr std::string_view MotionShader = R"(
++struct Immediate {
++    header: u32,
++    draw: u32,
++};
++var<immediate> imm: Immediate;
++
++@group(0) @binding(0) var<storage, read> vbuf: array<u32>;
++@group(0) @binding(1) var<storage, read> abuf: array<u32>;
++
++fn word(i: u32) -> u32 { return abuf[i]; }
++fn num(i: u32) -> f32 { return bitcast<f32>(abuf[i]); }
++fn row(i: u32) -> vec4f { return vec4f(num(i), num(i + 1u), num(i + 2u), num(i + 3u)); }
++
++struct Moving {
++    @builtin(position) pos: vec4f,
++    @location(0) now: vec3f,
++    @location(1) before: vec3f,
++};
++
++fn component(array_data: bool, off: u32, ct: u32, frac: u32, le: bool) -> f32 {
++    let div = f32(1u << frac);
++    if (array_data) {
++        switch ct {
++            case 0u: { return f32(raw_fetch_u8_1(&abuf, off)) / div; }
++            case 1u: { return f32((bitcast<i32>(raw_fetch_u8_1(&abuf, off)) << 24u) >> 24u) / div; }
++            case 2u: { return f32(raw_fetch_u16_1(&abuf, off, le)) / div; }
++            case 3u: { return f32((bitcast<i32>(raw_fetch_u16_1(&abuf, off, le)) << 16u) >> 16u) / div; }
++            default: { return raw_fetch_f32_1(&abuf, off, le); }
++        }
++    }
++    switch ct {
++        case 0u: { return f32(raw_fetch_u8_1(&vbuf, off)) / div; }
++        case 1u: { return f32((bitcast<i32>(raw_fetch_u8_1(&vbuf, off)) << 24u) >> 24u) / div; }
++        case 2u: { return f32(raw_fetch_u16_1(&vbuf, off, false)) / div; }
++        case 3u: { return f32((bitcast<i32>(raw_fetch_u16_1(&vbuf, off, false)) << 16u) >> 16u) / div; }
++        default: { return raw_fetch_f32_1(&vbuf, off, false); }
++    }
++}
++
++fn model_view(at: u32, p: vec4f) -> vec4f {
++    return vec4f(dot(p, row(at)), dot(p, row(at + 4u)), dot(p, row(at + 8u)), 1.0);
++}
++
++fn project(at: u32, p: vec4f) -> vec4f {
++    return vec4f(dot(p, row(at)), dot(p, row(at + 4u)), dot(p, row(at + 8u)), dot(p, row(at + 12u)));
++}
++
++@vertex
++fn vs_moving(@builtin(vertex_index) vidx: u32) -> Moving {
++    let d = imm.draw;
++    let a = word(d);
++    let b = word(d + 1u);
++    let pos_type = a & 0xFFu;
++    let ct = (a >> 8u) & 0xFFu;
++    let cnt = (a >> 16u) & 0xFFu;
++    let frac = a >> 24u;
++    let vertex = word(d + 3u) + vidx * ((b >> 8u) & 0xFFu);
++    var off = vertex + (b & 0xFFu);
++    let in_array = pos_type >= 2u;
++    if (pos_type == 2u) {
++        off = word(d + 2u) + raw_fetch_u8_1(&vbuf, off) * ((b >> 16u) & 0xFFu);
++    } else if (pos_type == 3u) {
++        off = word(d + 2u) + raw_fetch_u16_1(&vbuf, off, false) * ((b >> 16u) & 0xFFu);
++    }
++    let le = (b >> 24u) != 0u;
++    var size = 1u;
++    if (ct == 2u || ct == 3u) {
++        size = 2u;
++    } else if (ct >= 4u) {
++        size = 4u;
++    }
++    var p = vec4f(component(in_array, off, ct, frac, le), component(in_array, off + size, ct, frac, le), 0.0, 1.0);
++    if (cnt == 3u) {
++        p.z = component(in_array, off + 2u * size, ct, frac, le);
++    }
++    let mtx_at = word(d + 4u);
++    var mtx = 0u;
++    var count = 1u;
++    if (mtx_at != 0u) {
++        mtx = raw_fetch_u8_1(&vbuf, vertex + mtx_at - 1u) / 3u;
++        count = 10u;
++    }
++    let now = project(d + 8u, model_view(d + 44u + mtx * 12u, p));
++    let before = project(d + 24u, model_view(d + 44u + (count + mtx) * 12u, p));
++    var out: Moving;
++    out.pos = now;
++    if (now.z >= 0.0 && now.z <= now.w) { // (as the GX shaders do, so that the depths match)
++        out.pos.z = clamp(now.w * num(d + 40u) + now.z * num(d + 41u), 0.0, now.w);
++    }
++    out.now = now.xyw;
++    out.before = before.xyw;
++    return out;
++}
++
++@fragment
++fn fs_moving(in: Moving) -> @location(0) vec2f {
++    let size = vec2f(num(imm.header + 16u), num(imm.header + 17u));
++    if (in.before.z <= 1e-6 || in.now.z <= 1e-6) {
++        return vec2f(0.0);
++    }
++    return (in.before.xy / in.before.z - in.now.xy / in.now.z) * vec2f(0.5, -0.5) * size;
++}
++
++var<private> corners: array<vec2f, 3> = array<vec2f, 3>(vec2f(-1.0, 1.0), vec2f(-1.0, -3.0), vec2f(3.0, 1.0));
++
++@vertex
++fn vs_whole(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
++    return vec4f(corners[i], 0.0, 1.0);
++}
++
++@group(1) @binding(0) var scene_depth: texture_2d<f32>;
++
++@fragment
++fn fs_camera(@builtin(position) at: vec4f) -> @location(0) vec2f {
++    let h = imm.header;
++    let size = vec2f(num(h + 16u), num(h + 17u));
++    let jitter = vec2f(num(h + 18u), num(h + 19u));
++    let depth = textureLoad(scene_depth, vec2i(at.xy), 0).r;
++    let ndc = (at.xy - jitter) / size * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
++    let before = project(h, vec4f(ndc, depth, 1.0));
++    if (before.w <= 1e-6) {
++        return vec2f(0.0);
++    }
++    return (before.xy / before.w - ndc) * vec2f(0.5, -0.5) * size;
++}
++)";
++
++// The host's output (or, without one, the scene as drawn) into the frame the HUD goes over
++constexpr std::string_view PlaceShader = R"(
++struct Immediate {
++    dst: vec4f,    // where it goes (pixels)
++    src: vec4f,    // the scene's part of its frame buffer (0-1), for alpha, depth and the fallback
++    plain: u32,
++};
++var<immediate> imm: Immediate;
++
++@group(0) @binding(0) var output_texture: texture_2d<f32>;
++@group(0) @binding(1) var scene_color: texture_2d<f32>;
++@group(0) @binding(2) var scene_depth: texture_2d<f32>;
++@group(0) @binding(3) var smooth_sampler: sampler;
++
++var<private> corners: array<vec2f, 3> = array<vec2f, 3>(vec2f(-1.0, 1.0), vec2f(-1.0, -3.0), vec2f(3.0, 1.0));
++
++@vertex
++fn vs_whole(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
++    return vec4f(corners[i], 0.0, 1.0);
++}
++
++struct Placed {
++    @location(0) color: vec4f,
++    @builtin(frag_depth) depth: f32,
++};
++
++fn color_at(at: vec2f) -> vec4f {
++    let uv = (at - imm.dst.xy) / imm.dst.zw;
++    let drawn = textureSampleLevel(scene_color, smooth_sampler, imm.src.xy + uv * imm.src.zw, 0.0);
++    if (imm.plain != 0u) {
++        return drawn;
++    }
++    return vec4f(textureLoad(output_texture, vec2i(at - imm.dst.xy), 0).rgb, drawn.a);
++}
++
++@fragment
++fn fs_color(@builtin(position) at: vec4f) -> @location(0) vec4f {
++    return color_at(at.xy);
++}
++
++@fragment
++fn fs_all(@builtin(position) at: vec4f) -> Placed {
++    let uv = (at.xy - imm.dst.xy) / imm.dst.zw;
++    let size = vec2f(textureDimensions(scene_depth));
++    var out: Placed;
++    out.color = color_at(at.xy);
++    out.depth = textureLoad(scene_depth, vec2i((imm.src.xy + uv * imm.src.zw) * size), 0).r;
++    return out;
++}
++)";
++
++struct MotionImmediate {
++  uint32_t header = 0, draw = 0;
++};
++struct PlaceImmediate {
++  float dst[4];
++  float src[4];
++  uint32_t plain = 0;
++  uint32_t pad[3]{};
++};
++
++struct Resources {
++  wgpu::BindGroupLayout depthLayout, placeLayout;
++  wgpu::RenderPipeline camera;
++  wgpu::RenderPipeline moving[3]; // by MovingDraw::cull
++  wgpu::RenderPipeline placeColor, placeAll;
++  wgpu::Sampler sampler;
++  wgpu::Texture black;
++  wgpu::TextureView blackView;
++  // Motion vectors as drawn: as large as the scene's frame buffer, whose depth they are drawn with
++  wgpu::Texture motion;
++  wgpu::TextureView motionView;
++};
++Resources g_res;
++
++wgpu::ShaderModule make_module(const char* label, const std::string& code) {
++  wgpu::ShaderSourceWGSL source{};
++  source.code = code.c_str();
++  const wgpu::ShaderModuleDescriptor desc{.nextInChain = &source, .label = label};
++  return g_device.CreateShaderModule(&desc);
++}
++
++void initialize() {
++  auto& r = g_res;
++  if (r.camera) {
++    return;
++  }
++  const auto motion = make_module("Motion vector module", std::string{gx::WgslHelpers} + std::string{MotionShader});
++  const auto place = make_module("Scene placement module", std::string{PlaceShader});
++  {
++    const wgpu::BindGroupLayoutEntry entry{
++        .binding = 0,
++        .visibility = wgpu::ShaderStage::Fragment,
++        .texture = {.sampleType = wgpu::TextureSampleType::UnfilterableFloat,
++                    .viewDimension = wgpu::TextureViewDimension::e2D},
++    };
++    const wgpu::BindGroupLayoutDescriptor desc{
++        .label = "Scene depth bind group layout", .entryCount = 1, .entries = &entry};
++    r.depthLayout = g_device.CreateBindGroupLayout(&desc);
++  }
++  {
++    std::array<wgpu::BindGroupLayoutEntry, 4> entries;
++    for (uint32_t i = 0; i < 3; ++i) {
++      entries[i] = {
++          .binding = i,
++          .visibility = wgpu::ShaderStage::Fragment,
++          .texture = {.sampleType =
++                          i == 1 ? wgpu::TextureSampleType::Float : wgpu::TextureSampleType::UnfilterableFloat,
++                      .viewDimension = wgpu::TextureViewDimension::e2D},
++      };
++    }
++    entries[3] = {
++        .binding = 3,
++        .visibility = wgpu::ShaderStage::Fragment,
++        .sampler = {.type = wgpu::SamplerBindingType::Filtering},
++    };
++    const wgpu::BindGroupLayoutDescriptor desc{
++        .label = "Scene placement bind group layout", .entryCount = entries.size(), .entries = entries.data()};
++    r.placeLayout = g_device.CreateBindGroupLayout(&desc);
++  }
++  wgpu::PipelineLayout cameraLayout, movingLayout, placeLayout;
++  {
++    const std::array layouts{detail::resources().staticBindGroupLayout, r.depthLayout};
++    wgpu::PipelineLayoutDescriptor desc{.label = "Motion vector pipeline layout",
++                                        .bindGroupLayoutCount = layouts.size(),
++                                        .bindGroupLayouts = layouts.data(),
++                                        .immediateSize = sizeof(MotionImmediate)};
++    cameraLayout = g_device.CreatePipelineLayout(&desc);
++    desc.bindGroupLayoutCount = 1;
++    movingLayout = g_device.CreatePipelineLayout(&desc);
++    const wgpu::PipelineLayoutDescriptor placeDesc{.label = "Scene placement pipeline layout",
++                                                   .bindGroupLayoutCount = 1,
++                                                   .bindGroupLayouts = &r.placeLayout,
++                                                   .immediateSize = sizeof(PlaceImmediate)};
++    placeLayout = g_device.CreatePipelineLayout(&placeDesc);
++  }
++  const auto pipeline = [](const char* label, const wgpu::PipelineLayout& layout, const wgpu::ShaderModule& module,
++                           const char* vs, const char* fs, wgpu::TextureFormat format, wgpu::ColorWriteMask mask,
++                           const wgpu::DepthStencilState* depth, wgpu::CullMode cull) {
++    const wgpu::ColorTargetState target{.format = format, .writeMask = mask};
++    const wgpu::FragmentState fragment{
++        .module = module, .entryPoint = fs, .targetCount = 1, .targets = &target};
++    const wgpu::RenderPipelineDescriptor desc{
++        .label = label,
++        .layout = layout,
++        .vertex = {.module = module, .entryPoint = vs},
++        .primitive = {.topology = wgpu::PrimitiveTopology::TriangleList,
++                      .frontFace = wgpu::FrontFace::CW,
++                      .cullMode = cull},
++        .depthStencil = depth,
++        .multisample = {.count = 1, .mask = UINT32_MAX},
++        .fragment = &fragment,
++    };
++    return g_device.CreateRenderPipeline(&desc);
++  };
++  r.camera = pipeline("Camera motion pipeline", cameraLayout, motion, "vs_whole", "fs_camera",
++                      wgpu::TextureFormat::RG16Float, wgpu::ColorWriteMask::All, nullptr, wgpu::CullMode::None);
++  // At the depth the scene ended with: what is hidden (or was cut out by an alpha test) keeps the
++  // motion of what hides it. A few steps of the depth's precision of room, as the other shader may
++  // round otherwise (reversed depth: nearer is larger).
++  const wgpu::DepthStencilState atDepth{
++      .format = webgpu::g_graphicsConfig.depthFormat,
++      .depthWriteEnabled = false,
++      .depthCompare = wgpu::CompareFunction::GreaterEqual,
++      .depthBias = 64,
++      .depthBiasSlopeScale = 0.5f,
++  };
++  constexpr std::array culls{wgpu::CullMode::None, wgpu::CullMode::Front, wgpu::CullMode::Back};
++  for (size_t i = 0; i < culls.size(); ++i) {
++    r.moving[i] = pipeline("Moving draw pipeline", movingLayout, motion, "vs_moving", "fs_moving",
++                           wgpu::TextureFormat::RG16Float, wgpu::ColorWriteMask::All, &atDepth, culls[i]);
++  }
++  r.placeColor = pipeline("Scene placement pipeline", placeLayout, place, "vs_whole", "fs_color", webgpu::g_efbFormat,
++                          wgpu::ColorWriteMask::Red | wgpu::ColorWriteMask::Green | wgpu::ColorWriteMask::Blue, nullptr,
++                          wgpu::CullMode::None);
++  const wgpu::DepthStencilState writeDepth{
++      .format = webgpu::g_graphicsConfig.depthFormat,
++      .depthWriteEnabled = true,
++      .depthCompare = wgpu::CompareFunction::Always,
++  };
++  r.placeAll = pipeline("Scaled scene placement pipeline", placeLayout, place, "vs_whole", "fs_all",
++                        webgpu::g_efbFormat, wgpu::ColorWriteMask::All, &writeDepth, wgpu::CullMode::None);
++  constexpr wgpu::SamplerDescriptor samplerDesc{
++      .label = "Scene placement sampler",
++      .magFilter = wgpu::FilterMode::Linear,
++      .minFilter = wgpu::FilterMode::Linear,
++  };
++  r.sampler = g_device.CreateSampler(&samplerDesc);
++  const wgpu::TextureDescriptor blackDesc{
++      .label = "No output",
++      .usage = wgpu::TextureUsage::TextureBinding,
++      .size = {1, 1, 1},
++      .format = wgpu::TextureFormat::RGBA16Float,
++  };
++  r.black = g_device.CreateTexture(&blackDesc);
++  r.blackView = r.black.CreateView();
++}
++
++void encode_moving(const wgpu::CommandEncoder& cmd, const Task& task) {
++  const auto& r = g_res;
++  const auto& info = task.info;
++  const wgpu::RenderPassColorAttachment attachment{
++      .view = r.motionView, .loadOp = wgpu::LoadOp::Load, .storeOp = wgpu::StoreOp::Store};
++  const wgpu::RenderPassDepthStencilAttachment depth{.view = task.sceneDepth.view, .depthReadOnly = true};
++  const wgpu::RenderPassDescriptor passDesc{.label = "Object motion",
++                                            .colorAttachmentCount = 1,
++                                            .colorAttachments = &attachment,
++                                            .depthStencilAttachment = &depth,
++                                            .timestampWrites = webgpu::gpu_prof::pass_writes("Object motion")};
++  const auto pass = cmd.BeginRenderPass(&passDesc);
++  pass.SetBindGroup(0, detail::resources().staticBindGroup);
++  pass.SetIndexBuffer(detail::resources().indexBuffer, wgpu::IndexFormat::Uint16, 0, WGPU_WHOLE_SIZE);
++  pass.SetViewport(task.viewport.left, task.viewport.top, task.viewport.width, task.viewport.height, 0.f, 1.f);
++  pass.SetScissorRect(0, 0, info.renderWidth, info.renderHeight);
++  int bound = -1;
++  for (const auto& draw : task.moving) {
++    if (bound != draw.cull) {
++      bound = draw.cull;
++      pass.SetPipeline(r.moving[bound]);
++    }
++    const MotionImmediate imm{.header = task.header, .draw = draw.data};
++    pass.SetImmediates(0, &imm, sizeof imm);
++    if (draw.indexed) {
++      pass.DrawIndexed(draw.count, 1, draw.first);
++    } else {
++      pass.Draw(draw.count);
++    }
++  }
++  pass.End();
++}
++
++void encode_inputs(const wgpu::CommandEncoder& cmd, const Task& task) {
++  auto& r = g_res;
++  const auto& info = task.info;
++  const wgpu::Extent3D sceneSize{info.renderWidth, info.renderHeight, 1};
++  {
++    const wgpu::TexelCopyTextureInfo src{.texture = task.sceneColor.texture};
++    const wgpu::TexelCopyTextureInfo dst{.texture = task.frame->color};
++    cmd.CopyTextureToTexture(&src, &dst, &sceneSize);
++  }
++  tex_copy_conv::snapshot_depth(cmd, task.sceneDepth.view, 1, task.frame->depth.CreateView());
++  const auto& fbSize = task.sceneColor.size;
++  if (!r.motion || r.motion.GetWidth() != fbSize.width || r.motion.GetHeight() != fbSize.height) {
++    const wgpu::TextureDescriptor desc{
++        .label = "Motion vectors",
++        .usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc,
++        .size = {fbSize.width, fbSize.height, 1},
++        .format = wgpu::TextureFormat::RG16Float,
++    };
++    r.motion = g_device.CreateTexture(&desc);
++    r.motionView = r.motion.CreateView();
++  }
++  const auto& motionView = r.motionView;
++  const float w = static_cast<float>(info.renderWidth), h = static_cast<float>(info.renderHeight);
++  {
++    const wgpu::BindGroupEntry entry{.binding = 0, .textureView = task.sceneDepth.view};
++    const wgpu::BindGroupDescriptor bindDesc{.layout = r.depthLayout, .entryCount = 1, .entries = &entry};
++    const auto bindGroup = g_device.CreateBindGroup(&bindDesc);
++    const wgpu::RenderPassColorAttachment attachment{
++        .view = motionView, .loadOp = wgpu::LoadOp::Clear, .storeOp = wgpu::StoreOp::Store};
++    const wgpu::RenderPassDescriptor passDesc{.label = "Camera motion",
++                                              .colorAttachmentCount = 1,
++                                              .colorAttachments = &attachment,
++                                              .timestampWrites = webgpu::gpu_prof::pass_writes("Camera motion")};
++    const auto pass = cmd.BeginRenderPass(&passDesc);
++    pass.SetPipeline(r.camera);
++    pass.SetBindGroup(0, detail::resources().staticBindGroup);
++    pass.SetBindGroup(1, bindGroup);
++    const MotionImmediate imm{.header = task.header};
++    pass.SetImmediates(0, &imm, sizeof imm);
++    pass.SetViewport(0.f, 0.f, w, h, 0.f, 1.f);
++    pass.Draw(3);
++    pass.End();
++  }
++  if (!task.moving.empty()) {
++    encode_moving(cmd, task);
++  }
++  const wgpu::TexelCopyTextureInfo src{.texture = r.motion};
++  const wgpu::TexelCopyTextureInfo dst{.texture = task.frame->motion};
++  cmd.CopyTextureToTexture(&src, &dst, &sceneSize);
++}
++
++void encode_placement(const wgpu::CommandEncoder& cmd, const Task& task) {
++  const auto& r = g_res;
++  const std::array entries{
++      wgpu::BindGroupEntry{.binding = 0, .textureView = task.frame ? task.frame->output.CreateView() : r.blackView},
++      // (in place, the frame buffer written cannot be read too: only its color is written, and only
++      // the output is read)
++      wgpu::BindGroupEntry{.binding = 1, .textureView = task.scaled ? task.sceneColor.view : r.blackView},
++      wgpu::BindGroupEntry{.binding = 2, .textureView = task.scaled ? task.sceneDepth.view : r.blackView},
++      wgpu::BindGroupEntry{.binding = 3, .sampler = r.sampler},
++  };
++  const wgpu::BindGroupDescriptor bindDesc{
++      .layout = r.placeLayout, .entryCount = entries.size(), .entries = entries.data()};
++  const auto bindGroup = g_device.CreateBindGroup(&bindDesc);
++  const wgpu::RenderPassColorAttachment attachment{
++      .view = task.color.view,
++      .loadOp = task.scaled ? wgpu::LoadOp::Clear : wgpu::LoadOp::Load,
++      .storeOp = wgpu::StoreOp::Store,
++      .clearValue = {0.0, 0.0, 0.0, 1.0},
++  };
++  const wgpu::RenderPassDepthStencilAttachment depth{
++      .view = task.depth.view,
++      .depthLoadOp = wgpu::LoadOp::Clear,
++      .depthStoreOp = wgpu::StoreOp::Store,
++      .depthClearValue = 0.f,
++  };
++  const wgpu::RenderPassDescriptor passDesc{.label = "Scene placement",
++                                            .colorAttachmentCount = 1,
++                                            .colorAttachments = &attachment,
++                                            .depthStencilAttachment = task.scaled ? &depth : nullptr,
++                                            .timestampWrites = webgpu::gpu_prof::pass_writes("Scene placement")};
++  const auto pass = cmd.BeginRenderPass(&passDesc);
++  pass.SetPipeline(task.scaled ? r.placeAll : r.placeColor);
++  pass.SetBindGroup(0, bindGroup);
++  const float fbWidth = static_cast<float>(task.sceneColor.size.width);
++  const float fbHeight = static_cast<float>(task.sceneColor.size.height);
++  const PlaceImmediate imm{
++      .dst = {task.dstX, task.dstY, task.dstWidth, task.dstHeight},
++      .src = {0.f, 0.f, static_cast<float>(task.info.renderWidth) / fbWidth,
++              static_cast<float>(task.info.renderHeight) / fbHeight},
++      .plain = task.frame ? 0u : 1u,
++  };
++  pass.SetImmediates(0, &imm, sizeof imm);
++  pass.SetViewport(task.dstX, task.dstY, task.dstWidth, task.dstHeight, 0.f, 1.f);
++  pass.SetScissorRect(static_cast<uint32_t>(task.dstX), static_cast<uint32_t>(task.dstY),
++                      static_cast<uint32_t>(task.dstWidth), static_cast<uint32_t>(task.dstHeight));
++  pass.Draw(3);
++  pass.End();
++}
++} // namespace
++
++void encode(wgpu::CommandEncoder& cmd, detail::FramePacket& frame, Task& task) {
++  initialize();
++  if (task.frame) {
++    encode_inputs(cmd, task);
++    // The host's work goes between what is recorded so far and the rest of the frame: both are
++    // submitted at the frame's end (the staging buffer stays mapped until then)
++    constexpr wgpu::CommandBufferDescriptor bufferDesc{.label = "Scene command buffer"};
++    frame.sceneCommands = cmd.Finish(&bufferDesc);
++    frame.sceneTask = &task;
++    constexpr wgpu::CommandEncoderDescriptor encoderDesc{.label = "Redraw encoder (after the scene)"};
++    cmd = g_device.CreateCommandEncoder(&encoderDesc);
++  }
++  if (task.frame || task.scaled) {
++    encode_placement(cmd, task);
++  }
++}
++
++void before_submit(detail::FramePacket& frame) {
++  if (!frame.sceneCommands) {
++    return;
++  }
++  auto& task = *frame.sceneTask;
++  task.frame->open();
++  g_queue.Submit(1, &frame.sceneCommands);
++  task.frame->evaluate(task.info);
++  frame.sceneCommands = {};
++}
++
++void after_submit(detail::FramePacket& frame) {
++  if (frame.sceneTask != nullptr) {
++    frame.sceneTask->frame->close();
++    frame.sceneTask = nullptr;
++  }
++}
++
++void shutdown() { g_res = {}; }
++
++} // namespace aurora::gfx::temporal
+diff --git a/lib/gfx/temporal.hpp b/lib/gfx/temporal.hpp
+new file mode 100644
+index 0000000..2cd6e42
+--- /dev/null
++++ b/lib/gfx/temporal.hpp
+@@ -0,0 +1,49 @@
++#pragma once
++
++#include "types.hpp"
++#include "../webgpu/gpu.hpp"
++
++#include <aurora/temporal.hpp>
++
++#include <array>
++#include <cstdint>
++#include <memory>
++#include <vector>
++
++// The render side of aurora/temporal.hpp: the motion vector passes, the scene's way to the host and
++// back (render worker). The scene itself is followed in ../gx/temporal.cpp.
++namespace aurora::gfx::detail {
++struct FramePacket;
++}
++
++namespace aurora::gfx::temporal {
++
++// A draw that moved otherwise than the camera: drawn again into the motion vectors
++struct MovingDraw {
++  uint32_t data = 0;  // its words in the storage buffer (see the shader)
++  uint32_t first = 0; // first index (in the index buffer), count
++  uint32_t count = 0;
++  bool indexed = false;
++  uint8_t cull = 0; // 0 none, 1 front, 2 back
++};
++
++struct Task {
++  TemporalFrameInfo info;
++  std::shared_ptr<TemporalFrame> frame; // null: the scene goes to its place as drawn (scaled)
++  uint32_t header = 0;                  // the shader's common words in the storage buffer
++  Viewport viewport;                    // the scene's, jittered (it starts at the frame buffer's corner)
++  std::vector<MovingDraw> moving;
++  webgpu::TextureWithSampler sceneColor, sceneDepth;
++  // Where the result goes: the scene's own frame buffer, or the full-size one
++  bool scaled = false;
++  webgpu::TextureWithSampler color, depth;
++  float dstX = 0.f, dstY = 0.f, dstWidth = 0.f, dstHeight = 0.f;
++};
++
++void encode(wgpu::CommandEncoder& cmd, detail::FramePacket& frame, Task& task);
++// Around the submission of the frame's (remaining) commands
++void before_submit(detail::FramePacket& frame);
++void after_submit(detail::FramePacket& frame);
++void shutdown();
++
++} // namespace aurora::gfx::temporal
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+index 6e08821..5bb7773 100644
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -11,6 +11,7 @@
+ #include "readback.hpp"
+ #include "regs.hpp"
+ #include "shader_info.hpp"
++#include "temporal.hpp"
+ #include "texture.hpp"
+ #include "uber.hpp"
+ 
+@@ -1738,6 +1739,49 @@ void update_zfreeze_plane() noexcept {
+   g_gxState.zFreezePlane = {static_cast<float>(a), static_cast<float>(b), static_cast<float>(c), 0.f};
+   ++g_gxState.zFreezePlaneGen;
+ }
++
++// A draw of the 3D scene, for the host's temporal upscaling (temporal.cpp)
++void note_scene_draw(GXVtxFmt fmt, const u8* verts, u32 vtxCount, u32 vtxSize, GXPrimitive prim, bool merged) noexcept {
++  const auto* draw = gfx::get_last_draw_command<DrawData>();
++  if (draw == nullptr) {
++    return;
++  }
++  temporal::DrawNote n;
++  n.vertices = xxh3_hash_s(verts, size_t(vtxCount) * vtxSize, u64(fmt) << 8 | u64(prim));
++  n.vtxSize = vtxSize;
++  n.triangles = prim == GX_QUADS || prim == GX_TRIANGLES || prim == GX_TRIANGLESTRIP || prim == GX_TRIANGLEFAN;
++  const PosLayout l = pos_layout(fmt);
++  n.array = l.posType == GX_INDEX8 || l.posType == GX_INDEX16 ? l.array : nullptr;
++  n.posOffset = l.posOffset;
++  n.arrayStride = l.arrayStride;
++  n.posType = static_cast<u8>(l.posType);
++  n.compType = static_cast<u8>(l.compType);
++  n.cnt = l.cnt;
++  n.frac = l.frac;
++  n.arrayLe = l.arrayLe;
++  n.mtxIdxOffset = l.mtxIdxOffset;
++  n.valid = l.valid;
++  if (l.mtxIdxOffset >= 0) {
++    for (u32 i = 0; i < vtxCount; ++i) {
++      n.mtxMask |= 1u << std::min(31u, vertex_matrix(l, verts + i * vtxSize));
++    }
++  } else {
++    n.mtxMask = 1u << std::min(31u, g_gxState.currentPnMtx);
++  }
++  for (u32 i = 0; n.valid && i < n.points.size(); ++i) {
++    const u8* vtx = verts + (i == 0 ? 0 : vtxCount / 2) * vtxSize;
++    n.pointMtx[i] = vertex_matrix(l, vtx);
++    n.valid = layout_position(l, vtx, n.points[i]);
++  }
++  n.valid = n.valid && (n.mtxMask >> MaxPnMtx) == 0; // (texture matrices and the identity row: not followed)
++  if (!n.valid) {
++    n.pointMtx = {};
++  }
++  n.proj = shader_projection();
++  const auto& vp = g_gxState.logicalViewport;
++  n.depthRange = {UseReversedZ ? 1.f - vp.zfar : vp.znear, vp.zfar - vp.znear, 0.f, 0.f};
++  temporal::note_draw(n, *draw, merged);
++}
+ } // namespace
+ 
+ static void handle_draw(u8 cmd, ByteReader& reader) noexcept;
+@@ -2117,6 +2161,9 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+   if (!gfx::is_offscreen()) {
+     note_hdr_draw(g_gxState.projType != GX_ORTHOGRAPHIC && !render_to_texture_viewport());
+   }
++  if (temporal::g_on) {
++    temporal::before_draw(render_to_texture_viewport()); // (the scene may end here)
++  }
+   const bool unchanged = g_gxState.dirty == 0 && fmt == sDrawCache.lastDrawFmt && !g_gxState.fillScreen &&
+                          !g_gxState.scissorChanged && !is_screen_sprite(static_cast<GXPrimitive>(prim), vtxCount) &&
+                          !(g_gxState.hudAnchoring && g_gxState.projType == GX_ORTHOGRAPHIC);
+@@ -2220,10 +2267,16 @@ static void draw_prim(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount, ByteReader&
+     lastDraw->vtxCount += vtxCount;
+     lastDraw->indexCount += numIndices;
+     gfx::detail::increment_merged_draw_count();
++    if (temporal::g_on && temporal::scene_draw()) {
++      note_scene_draw(fmt, verts, vtxCount, vtxSize, prim, true);
++    }
+     return;
+   }
+ 
+   handle_draw_unmerged(prim, fmt, vtxCount, vertRange);
++  if (temporal::g_on && temporal::scene_draw() && !(g_gxState.cullMode == GX_CULL_ALL && triangles)) {
++    note_scene_draw(fmt, verts, vtxCount, vtxSize, prim, false);
++  }
+ }
+ 
+ static void handle_draw(u8 cmd, ByteReader& reader) noexcept {
+diff --git a/lib/gx/regs.cpp b/lib/gx/regs.cpp
+index 17c6004..07c063d 100644
+--- a/lib/gx/regs.cpp
++++ b/lib/gx/regs.cpp
+@@ -1,6 +1,7 @@
+ #include "regs.hpp"
+ 
+ #include "gx_fmt.hpp"
++#include "temporal.hpp"
+ #include "texture.hpp"
+ 
+ #include <bit>
+@@ -297,8 +298,14 @@ void bp_efb_copy(u8, u32 value) noexcept {
+   if (reg_get(value, 1, 14) != 0) {
+     g_gxState.frameScene = hdr_frame_scene(g_gxState.frameScene);
+     ++g_gxState.dispCopyCount;
++    if (temporal::g_on) {
++      temporal::before_disp_copy();
++    }
+     copy_disp(clear);
+   } else {
++    if (temporal::g_on) {
++      temporal::before_tex_copy();
++    }
+     copy_tex(g_gxState.texCopyDest, clear);
+   }
+ }
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+index 758c29d..c704553 100644
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -1,6 +1,7 @@
+ #include "shader_info.hpp"
+ 
+ #include "../gfx/recording.hpp"
++#include "temporal.hpp"
+ #include "uber.hpp"
+ 
+ #include <atomic>
+@@ -39,7 +40,7 @@ Vec4<float> texture_size_bias(const gfx::TextureBind& tex) {
+     const float replacementScale = static_cast<float>(tex.ref->size.width) / std::max(width, 1.f);
+     vpBias = std::log2(viewportScale / std::max(replacementScale, 0.001f));
+   }
+-  return {width, height, tex.texObj.lod_bias() + vpBias, 0.0f};
++  return {width, height, tex.texObj.lod_bias() + vpBias + temporal::lod_bias(), 0.0f};
+ }
+ 
+ void color_arg_reg_info(GXTevColorArg arg, const TevStage& stage, ShaderInfo& info) {
+diff --git a/lib/gx/temporal.cpp b/lib/gx/temporal.cpp
+new file mode 100644
+index 0000000..f8291d0
+--- /dev/null
++++ b/lib/gx/temporal.cpp
+@@ -0,0 +1,950 @@
++#include "temporal.hpp"
++
++#include "../gfx/recording.hpp"
++#include "../gfx/hash.hpp"
++#include "../internal.hpp"
++
++#include <absl/container/flat_hash_set.h>
++
++#include <algorithm>
++#include <bit>
++#include <cmath>
++#include <cstring>
++#include <vector>
++
++namespace aurora::gx::temporal {
++bool g_on = false;
++
++namespace {
++gfx::TemporalUpscaler* s_upscaler = nullptr;
++gfx::TemporalStats s_stats;
++
++// --- matrices in double precision: the camera's motion comes from an inverse, and a still camera has
++// to give no motion at all
++struct Affine {
++  double m[3][4];
++};
++struct Full {
++  double m[4][4];
++};
++struct Point {
++  double x, y, z;
++};
++
++Affine affine(const Mat3x4<float>& a) noexcept {
++  Affine r;
++  const Vec4<float>* rows[3] = {&a.m0, &a.m1, &a.m2};
++  for (int i = 0; i < 3; ++i) {
++    for (int j = 0; j < 4; ++j) {
++      r.m[i][j] = (*rows[i])[j];
++    }
++  }
++  return r;
++}
++
++Full full(const Mat4x4<float>& a) noexcept {
++  Full r;
++  const Vec4<float>* rows[4] = {&a.m0, &a.m1, &a.m2, &a.m3};
++  for (int i = 0; i < 4; ++i) {
++    for (int j = 0; j < 4; ++j) {
++      r.m[i][j] = (*rows[i])[j];
++    }
++  }
++  return r;
++}
++
++Point apply(const Affine& a, const Point& p) noexcept {
++  return {a.m[0][0] * p.x + a.m[0][1] * p.y + a.m[0][2] * p.z + a.m[0][3],
++          a.m[1][0] * p.x + a.m[1][1] * p.y + a.m[1][2] * p.z + a.m[1][3],
++          a.m[2][0] * p.x + a.m[2][1] * p.y + a.m[2][2] * p.z + a.m[2][3]};
++}
++
++Point apply(const Mat3x4<float>& a, const Vec4<float>& p) noexcept {
++  return {double(a.m0[0]) * p[0] + double(a.m0[1]) * p[1] + double(a.m0[2]) * p[2] + a.m0[3],
++          double(a.m1[0]) * p[0] + double(a.m1[1]) * p[1] + double(a.m1[2]) * p[2] + a.m1[3],
++          double(a.m2[0]) * p[0] + double(a.m2[1]) * p[1] + double(a.m2[2]) * p[2] + a.m2[3]};
++}
++
++Affine multiply(const Affine& a, const Affine& b) noexcept {
++  Affine r;
++  for (int i = 0; i < 3; ++i) {
++    for (int j = 0; j < 4; ++j) {
++      r.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j] + (j == 3 ? a.m[i][3] : 0.0);
++    }
++  }
++  return r;
++}
++
++bool invert(const Affine& a, Affine& r) noexcept {
++  const auto& m = a.m;
++  const double c00 = m[1][1] * m[2][2] - m[1][2] * m[2][1];
++  const double c01 = m[1][2] * m[2][0] - m[1][0] * m[2][2];
++  const double c02 = m[1][0] * m[2][1] - m[1][1] * m[2][0];
++  const double det = m[0][0] * c00 + m[0][1] * c01 + m[0][2] * c02;
++  if (!(std::abs(det) > 1e-18)) {
++    return false;
++  }
++  const double d = 1.0 / det;
++  r.m[0][0] = c00 * d;
++  r.m[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * d;
++  r.m[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * d;
++  r.m[1][0] = c01 * d;
++  r.m[1][1] = (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * d;
++  r.m[1][2] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * d;
++  r.m[2][0] = c02 * d;
++  r.m[2][1] = (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * d;
++  r.m[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * d;
++  for (int i = 0; i < 3; ++i) {
++    r.m[i][3] = -(r.m[i][0] * m[0][3] + r.m[i][1] * m[1][3] + r.m[i][2] * m[2][3]);
++  }
++  return true;
++}
++
++Full multiply(const Full& a, const Full& b) noexcept {
++  Full r;
++  for (int i = 0; i < 4; ++i) {
++    for (int j = 0; j < 4; ++j) {
++      r.m[i][j] = a.m[i][0] * b.m[0][j] + a.m[i][1] * b.m[1][j] + a.m[i][2] * b.m[2][j] + a.m[i][3] * b.m[3][j];
++    }
++  }
++  return r;
++}
++
++bool invert(const Full& a, Full& r) noexcept { // (Gauss-Jordan with pivots)
++  double m[4][8];
++  for (int i = 0; i < 4; ++i) {
++    for (int j = 0; j < 4; ++j) {
++      m[i][j] = a.m[i][j];
++      m[i][j + 4] = i == j ? 1.0 : 0.0;
++    }
++  }
++  for (int c = 0; c < 4; ++c) {
++    int p = c;
++    for (int i = c + 1; i < 4; ++i) {
++      if (std::abs(m[i][c]) > std::abs(m[p][c])) {
++        p = i;
++      }
++    }
++    if (!(std::abs(m[p][c]) > 1e-18)) {
++      return false;
++    }
++    std::swap(m[p], m[c]);
++    const double d = 1.0 / m[c][c];
++    for (double& v : m[c]) {
++      v *= d;
++    }
++    for (int i = 0; i < 4; ++i) {
++      if (i != c && m[i][c] != 0.0) {
++        const double f = m[i][c];
++        for (int j = 0; j < 8; ++j) {
++          m[i][j] -= f * m[c][j];
++        }
++      }
++    }
++  }
++  for (int i = 0; i < 4; ++i) {
++    for (int j = 0; j < 4; ++j) {
++      r.m[i][j] = m[i][j + 4];
++    }
++  }
++  return true;
++}
++
++// --- a frame's scene
++struct Projection {
++  Mat4x4<float> m;
++  Vec4<float> depthRange;
++};
++
++struct SceneDraw {
++  u64 key = 0;
++  DrawNote note;
++  u32 matrices = 0; // its first one in Scene::matrices: one, or all ten with per-vertex matrices
++  u32 projection = 0;
++  u32 vtxStart = 0, arrayStart = 0, first = 0, count = 0;
++  bool indexed = false;
++  bool solid = false; // writes depth
++  u8 cull = 0;
++  int before = -1; // its twin in the frame before
++};
++
++struct Scene {
++  std::vector<SceneDraw> draws;
++  std::vector<Mat3x4<float>> matrices;
++  std::vector<Projection> projections;
++  u64 frame = 0; // the number of the frame it was handed to the host in (0: it was not)
++
++  void clear() {
++    draws.clear();
++    matrices.clear();
++    projections.clear();
++    frame = 0;
++  }
++  const Mat3x4<float>& matrix(const SceneDraw& d, u32 slot) const {
++    return matrices[d.matrices + (d.note.mtxIdxOffset >= 0 ? slot : 0)];
++  }
++};
++
++// Fewer are a 2D screen's detail; without solid ones (drifting particles in front of nothing) there is no
++// motion to follow either
++constexpr u32 MinSceneDraws = 20, MinSolidDraws = 4;
++
++struct State {
++  Scene now, before;
++  u64 frame = 1; // counts the pictures drawn (not Aurora's frames: some show the last one again)
++
++  // this frame
++  bool active = false; // moved by the offset and to be handed over
++  bool ended = false;
++  bool drawIsScene = false;
++  bool shifted = false; // the viewport carries the offset
++  bool scale = false;   // the scene gets a smaller frame buffer of its own ...
++  bool scaled = false;  // ... and is being drawn into it
++  gfx::efb::State fullEfb;
++  u32 outputWidth = 0, outputHeight = 0, renderWidth = 0, renderHeight = 0;
++  float jitterX = 0.f, jitterY = 0.f, bias = 0.f;
++  u32 phase = 0;
++
++  // Where the scene ends. Every run of other things (2D over the whole picture, a copy of it, another
++  // 3D view) after scene draws is a gap; the scene ends at the one after its last draw that
++  // writes depth, which only the frame before can tell: it may copy the picture halfway (stealth
++  // camouflage, water) and draw on.
++  u32 sceneDraws = 0, solidDraws = 0, gaps = 0, lastSolidGap = 0;
++  bool inGap = false;
++  u32 endGap = 1;
++  bool hadScene = false; // the frame before had one
++
++  // ... or earlier: its tail of draws that are new every frame and write no depth (rain, snow, sparks:
++  // vertices made on the spot) has no motion to give and would be averaged away, so it goes over the
++  // host's result like the HUD. The draw before that tail, as the frame before had it: its key, and which
++  // of the draws with that key it was (0: no tail).
++  u64 endKey = 0;
++  u32 endCount = 0, endSeen = 0;
++
++  // the scene's own frame buffer
++  webgpu::TextureWithSampler color, depth;
++  uint32_t mappedWidth = 0, mappedHeight = 0; // the frame buffer size the viewport was last mapped to here
++  bool mapAgain = false;
++  u32 anyDraws = 0; // since the last display copy
++};
++State s;
++
++float halton(u32 index, u32 base) noexcept {
++  float f = 1.f, r = 0.f;
++  for (u32 i = index; i > 0; i /= base) {
++    f /= static_cast<float>(base);
++    r += f * static_cast<float>(i % base);
++  }
++  return r;
++}
++
++bool covers_frame(float x, float y, float w, float h) noexcept {
++  const auto& f = g_gxState.dispCopySrc;
++  return std::abs(x - static_cast<float>(f.x)) <= 2.f && std::abs(y - static_cast<float>(f.y)) <= 2.f &&
++         std::abs(w - static_cast<float>(f.width)) <= 4.f && std::abs(h - static_cast<float>(f.height)) <= 4.f;
++}
++
++bool viewport_covers_frame() noexcept {
++  const auto& vp = g_gxState.logicalViewport;
++  return covers_frame(vp.left, vp.top, vp.width, vp.height);
++}
++
++// How far apart (pixels as drawn) two places in the view of the frame before are on its screen
++double pixels_apart(const Point& a, const Point& b, const Projection& p) noexcept {
++  const double f = std::max(std::abs(double(p.m.m0[0])) * s.renderWidth, std::abs(double(p.m.m1[1])) * s.renderHeight) * 0.5;
++  const double dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
++  return std::sqrt(dx * dx + dy * dy + dz * dz) * f / std::max(std::abs(b.z), 1.0);
++}
++
++bool on_screen(const Projection& p, const Point& v, double& x, double& y) noexcept {
++  const auto dot = [&v](const Vec4<float>& r) { return r[0] * v.x + r[1] * v.y + r[2] * v.z + r[3]; };
++  const double w = dot(p.m.m3);
++  if (w <= 1e-6) {
++    return false;
++  }
++  x = dot(p.m.m0) / w;
++  y = dot(p.m.m1) / w;
++  return true;
++}
++
++struct Pair {
++  u32 now, before;
++};
++
++// The camera's motion: the transform from this frame's view space to the one before that most paired
++// solid draws agree on. False: too little agrees (a cut, or nothing to go by).
++bool camera_motion(const std::vector<Pair>& pairs, Affine& out) {
++  std::vector<Pair> solid;
++  for (const auto& p : pairs) {
++    const auto& d = s.now.draws[p.now];
++    if (d.solid && d.note.valid) {
++      solid.push_back(p);
++    }
++  }
++  if (solid.size() < 4) {
++    return false;
++  }
++  const size_t tries = std::min<size_t>(solid.size(), 32), samples = std::min<size_t>(solid.size(), 128);
++  const auto place = [&](const Pair& p, Point& now, Point& before) {
++    const auto& dn = s.now.draws[p.now];
++    const auto& db = s.before.draws[p.before];
++    now = apply(s.now.matrix(dn, dn.note.pointMtx[0]), dn.note.points[0]);
++    before = apply(s.before.matrix(db, dn.note.pointMtx[0]), dn.note.points[0]);
++  };
++  struct Sample {
++    Point now, before;
++    const Projection* projection;
++  };
++  std::vector<Sample> test(samples);
++  for (size_t i = 0; i < samples; ++i) {
++    const auto& p = solid[i * solid.size() / samples];
++    place(p, test[i].now, test[i].before);
++    test[i].projection = &s.before.projections[s.before.draws[p.before].projection];
++  }
++  size_t best = 0;
++  double bestError = 0.0;
++  for (size_t t = 0; t < tries; ++t) {
++    const auto& p = solid[t * solid.size() / tries];
++    const auto& dn = s.now.draws[p.now];
++    const auto& db = s.before.draws[p.before];
++    const u32 slot = dn.note.pointMtx[0];
++    Affine inverse;
++    if (!invert(affine(s.now.matrix(dn, slot)), inverse)) {
++      continue;
++    }
++    const Affine motion = multiply(affine(s.before.matrix(db, slot)), inverse);
++    size_t agree = 0;
++    double error = 0.0;
++    for (const auto& smp : test) {
++      const double e = pixels_apart(apply(motion, smp.now), smp.before, *smp.projection);
++      if (e < 0.3) {
++        ++agree;
++        error += e;
++      }
++    }
++    if (agree > best || (agree == best && agree != 0 && error < bestError)) {
++      best = agree;
++      bestError = error;
++      out = motion;
++      if (agree == samples) {
++        break;
++      }
++    }
++  }
++  return best >= 4 && best * 10 >= samples;
++}
++
++// Pairs this frame's draws with the last one's: first those whose vertex data exists once in both, then
++// - the camera's motion known - the copies of the same model by who is nearest to where it was.
++bool pair_draws(Affine& camera) {
++  struct Item {
++    u64 key;
++    u32 at;
++  };
++  const auto sorted = [](const Scene& scene) {
++    std::vector<Item> v(scene.draws.size());
++    for (u32 i = 0; i < v.size(); ++i) {
++      v[i] = {scene.draws[i].key, i};
++    }
++    std::sort(v.begin(), v.end(), [](const Item& a, const Item& b) { return a.key != b.key ? a.key < b.key : a.at < b.at; });
++    return v;
++  };
++  const auto now = sorted(s.now), before = sorted(s.before);
++  std::vector<Pair> once;
++  struct Group {
++    u32 now, nowCount, before, beforeCount;
++  };
++  std::vector<Group> groups;
++  for (size_t i = 0, j = 0; i < now.size();) {
++    size_t i1 = i;
++    while (i1 < now.size() && now[i1].key == now[i].key) {
++      ++i1;
++    }
++    while (j < before.size() && before[j].key < now[i].key) {
++      ++j;
++    }
++    size_t j1 = j;
++    while (j1 < before.size() && before[j1].key == now[i].key) {
++      ++j1;
++    }
++    if (j1 > j) {
++      if (i1 - i == 1 && j1 - j == 1) {
++        once.push_back({now[i].at, before[j].at});
++        s.now.draws[now[i].at].before = static_cast<int>(before[j].at);
++      } else {
++        groups.push_back({u32(i), u32(i1 - i), u32(j), u32(j1 - j)});
++      }
++    }
++    i = i1;
++    j = j1;
++  }
++  if (!camera_motion(once, camera)) {
++    return false;
++  }
++  std::vector<bool> taken;
++  for (const auto& g : groups) {
++    taken.assign(g.beforeCount, false);
++    for (u32 i = 0; i < g.nowCount; ++i) {
++      auto& dn = s.now.draws[now[g.now + i].at];
++      if (!dn.note.valid) {
++        continue;
++      }
++      const u32 slot = dn.note.pointMtx[0];
++      const Point expected = apply(camera, apply(s.now.matrix(dn, slot), dn.note.points[0]));
++      double bestDistance = 1e300;
++      int best = -1;
++      for (u32 j = 0; j < g.beforeCount; ++j) {
++        if (taken[j]) {
++          continue;
++        }
++        const auto& db = s.before.draws[before[g.before + j].at];
++        const Point was = apply(s.before.matrix(db, slot), dn.note.points[0]);
++        const double dx = was.x - expected.x, dy = was.y - expected.y, dz = was.z - expected.z;
++        const double distance = dx * dx + dy * dy + dz * dz;
++        if (distance < bestDistance) {
++          bestDistance = distance;
++          best = static_cast<int>(j);
++        }
++      }
++      if (best >= 0) {
++        taken[best] = true;
++        dn.before = static_cast<int>(before[g.before + best].at);
++      }
++    }
++  }
++  return true;
++}
++
++// The draw moved by more than the camera's motion explains
++bool moves(const SceneDraw& d, const Affine& camera) noexcept {
++  const auto& b = s.before.draws[d.before];
++  const auto& projection = s.before.projections[b.projection];
++  const auto off = [&](u32 slot, const Vec4<float>& p) {
++    return pixels_apart(apply(camera, apply(s.now.matrix(d, slot), p)), apply(s.before.matrix(b, slot), p), projection) > 0.1;
++  };
++  for (u32 i = 0; i < 2; ++i) {
++    if (off(d.note.pointMtx[i], d.note.points[i])) {
++      return true;
++    }
++  }
++  if (d.note.mtxIdxOffset >= 0) {
++    for (u32 slot = 0; slot < MaxPnMtx; ++slot) {
++      if ((d.note.mtxMask >> slot & 1) && off(slot, d.note.points[0])) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++// Most of the picture jumped: a cut within the same place (its draws pair up all the same)
++bool is_cut(const Affine& camera) noexcept {
++  u32 seen = 0, far = 0;
++  const size_t step = std::max<size_t>(1, s.now.draws.size() / 256);
++  for (size_t i = 0; i < s.now.draws.size(); i += step) {
++    const auto& d = s.now.draws[i];
++    if (!d.solid || !d.note.valid || d.before < 0) {
++      continue;
++    }
++    const Point v = apply(s.now.matrix(d, d.note.pointMtx[0]), d.note.points[0]);
++    double x0, y0, x1, y1;
++    if (!on_screen(s.now.projections[d.projection], v, x0, y0) || std::abs(x0) > 1.0 || std::abs(y0) > 1.0) {
++      continue;
++    }
++    ++seen;
++    if (!on_screen(s.before.projections[s.before.draws[d.before].projection], apply(camera, v), x1, y1) ||
++        std::abs(x1 - x0) > 0.8 || std::abs(y1 - y0) > 0.8) {
++      ++far;
++    }
++  }
++  return seen >= 8 && far * 2 > seen;
++}
++
++void put(std::vector<u32>& words, float v) { words.push_back(std::bit_cast<u32>(v)); }
++void put(std::vector<u32>& words, const Vec4<float>& v) {
++  for (int i = 0; i < 4; ++i) {
++    put(words, v[i]);
++  }
++}
++void put(std::vector<u32>& words, const Mat4x4<float>& m) {
++  put(words, m.m0);
++  put(words, m.m1);
++  put(words, m.m2);
++  put(words, m.m3);
++}
++void put(std::vector<u32>& words, const Mat3x4<float>& m) {
++  put(words, m.m0);
++  put(words, m.m1);
++  put(words, m.m2);
++}
++
++// From a pixel (NDC and the depth written there) to its clip position of the frame before
++bool reprojection(const Affine& camera, const Projection& now, const Projection& before, Full& out) {
++  Full p = full(now.m);
++  for (int j = 0; j < 4; ++j) { // (the viewport's depth range, as the vertex shader applies it)
++    p.m[2][j] = p.m[2][j] * now.depthRange[1] + p.m[3][j] * now.depthRange[0];
++  }
++  Full inverse;
++  if (!invert(p, inverse)) {
++    return false;
++  }
++  Full c{};
++  for (int i = 0; i < 3; ++i) {
++    for (int j = 0; j < 4; ++j) {
++      c.m[i][j] = camera.m[i][j];
++    }
++  }
++  c.m[3][3] = 1.0;
++  out = multiply(full(before.m), multiply(c, inverse));
++  double scale = 0.0; // (a homogeneous matrix: any scale will do; about 1 keeps its floats precise)
++  for (const auto& r : out.m) {
++    for (const double v : r) {
++      scale = std::max(scale, std::abs(v));
++    }
++  }
++  if (!(scale > 0.0)) {
++    return false;
++  }
++  // w of a pixel stays positive in front of the camera
++  for (auto& r : out.m) {
++    for (double& v : r) {
++      v /= scale;
++    }
++  }
++  return true;
++}
++
++void map_again() noexcept {
++  const auto viewport = g_gxState.logicalViewport;
++  const auto scissor = g_gxState.logicalScissor;
++  set_logical_viewport(viewport);
++  set_logical_scissor(scissor);
++  g_gxState.dirty |= DirtyUniform;
++  const auto size = gfx::get_render_target_size();
++  s.mappedWidth = size.x;
++  s.mappedHeight = size.y;
++}
++
++void end_scene() {
++  s.ended = true;
++  if (!s.active) {
++    return;
++  }
++  gfx::temporal::Task task;
++  auto& info = task.info;
++  info.renderWidth = s.renderWidth;
++  info.renderHeight = s.renderHeight;
++  info.outputWidth = s.outputWidth;
++  info.outputHeight = s.outputHeight;
++  info.jitterX = s.jitterX;
++  info.jitterY = s.jitterY;
++
++  Affine camera{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
++  Full way{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
++  const bool follows = s.before.frame != 0 && s.before.frame + 1 == s.frame && !s.now.draws.empty();
++  bool known = follows && pair_draws(camera) && !is_cut(camera);
++  u32 paired = 0;
++  std::vector<u32> words(20, 0);
++  if (known) {
++    // (the projection most of the scene was drawn with)
++    std::vector<u32> uses(s.now.projections.size(), 0);
++    for (const auto& d : s.now.draws) {
++      uses[d.projection] += d.solid ? 1 : 0;
++    }
++    const u32 main = static_cast<u32>(std::max_element(uses.begin(), uses.end()) - uses.begin());
++    u32 mainBefore = 0;
++    for (const auto& d : s.now.draws) {
++      if (d.projection == main && d.before >= 0) {
++        mainBefore = s.before.draws[d.before].projection;
++        break;
++      }
++    }
++    known = reprojection(camera, s.now.projections[main], s.before.projections[mainBefore], way);
++    for (const auto& d : s.now.draws) {
++      if (d.before < 0) {
++        continue;
++      }
++      ++paired;
++      if (!known || !d.solid || !d.note.valid || !d.note.triangles || d.count == 0 ||
++          !(moves(d, camera) || d.projection != main)) {
++        continue;
++      }
++      const auto& b = s.before.draws[d.before];
++      const auto& n = d.note;
++      const u32 at = static_cast<u32>(words.size());
++      words.push_back(u32(n.posType) | u32(n.compType) << 8 | u32(n.cnt) << 16 | u32(n.frac) << 24);
++      words.push_back((n.posOffset & 0xFF) | (n.vtxSize & 0xFF) << 8 | (n.arrayStride & 0xFF) << 16 | u32(n.arrayLe) << 24);
++      words.push_back(d.arrayStart);
++      words.push_back(d.vtxStart);
++      words.push_back(static_cast<u32>(n.mtxIdxOffset + 1));
++      words.resize(at + 8, 0);
++      put(words, s.now.projections[d.projection].m);
++      put(words, s.before.projections[b.projection].m);
++      put(words, s.now.projections[d.projection].depthRange);
++      const u32 count = n.mtxIdxOffset >= 0 ? MaxPnMtx : 1;
++      for (u32 i = 0; i < count; ++i) {
++        put(words, s.now.matrices[d.matrices + i]);
++      }
++      for (u32 i = 0; i < count; ++i) {
++        put(words, s.before.matrices[b.matrices + i]);
++      }
++      task.moving.push_back({.data = at, .first = d.first, .count = d.count, .indexed = d.indexed, .cull = d.cull});
++    }
++  }
++  if (!known) {
++    task.moving.clear();
++    words.resize(20);
++    info.reset = true;
++    ++s_stats.resets;
++  }
++  for (int i = 0; i < 4; ++i) {
++    for (int j = 0; j < 4; ++j) {
++      words[i * 4 + j] = std::bit_cast<u32>(static_cast<float>(way.m[i][j]));
++    }
++  }
++  words[16] = std::bit_cast<u32>(static_cast<float>(info.renderWidth));
++  words[17] = std::bit_cast<u32>(static_cast<float>(info.renderHeight));
++  words[18] = std::bit_cast<u32>(info.jitterX);
++  words[19] = std::bit_cast<u32>(info.jitterY);
++  const size_t bytes = words.size() * sizeof(u32);
++  if (s_upscaler != nullptr && !s.now.draws.empty() && gfx::frame_has_room(0, 0, 0, bytes + 1024)) {
++    task.frame = s_upscaler->begin(info);
++  }
++  if (task.frame) {
++    const auto range = gfx::push_storage(reinterpret_cast<const uint8_t*>(words.data()), bytes);
++    task.header = range.offset / sizeof(u32);
++    for (auto& m : task.moving) {
++      m.data += task.header;
++    }
++    s.now.frame = s.frame;
++    ++s_stats.frames;
++  }
++  s_stats.draws = static_cast<u32>(s.now.draws.size());
++  s_stats.paired = paired;
++  s_stats.moving = static_cast<u32>(task.moving.size());
++  s_stats.renderWidth = info.renderWidth;
++  s_stats.renderHeight = info.renderHeight;
++  s_stats.outputWidth = info.outputWidth;
++  s_stats.outputHeight = info.outputHeight;
++
++  auto vp = map_logical_viewport({0.f, 0.f, static_cast<float>(g_gxState.dispCopySrc.width),
++                                  static_cast<float>(g_gxState.dispCopySrc.height), 0.f, 1.f});
++  vp.left += s.jitterX;
++  vp.top += s.jitterY;
++  task.viewport = vp;
++  task.dstWidth = static_cast<float>(s.outputWidth);
++  task.dstHeight = static_cast<float>(s.outputHeight);
++  if (!task.frame && !s.scaled) {
++    return; // the scene stays as it is
++  }
++  gfx::push_temporal_task(std::move(task), s.scaled ? &s.fullEfb : nullptr);
++  if (s.scaled) {
++    s.scaled = false;
++    s.bias = 0.f;
++    map_again();
++  }
++}
++
++// The draw this frame's tail of new, see-through draws follows (State::endKey)
++void find_tail() {
++  s.endKey = 0;
++  s.endCount = s.endSeen = 0;
++  const auto& draws = s.now.draws;
++  if (draws.empty() || draws.back().solid) {
++    return;
++  }
++  absl::flat_hash_set<u64> known;
++  for (const auto& d : s.before.draws) {
++    if (!d.solid) {
++      known.insert(d.key);
++    }
++  }
++  size_t last = draws.size();
++  while (last > 0 && !draws[last - 1].solid && !known.contains(draws[last - 1].key)) {
++    --last;
++  }
++  if (last == 0 || last == draws.size() || s.before.draws.empty()) {
++    return;
++  }
++  s.endKey = draws[last - 1].key;
++  for (size_t i = 0; i < last; ++i) {
++    s.endCount += draws[i].key == s.endKey ? 1 : 0;
++  }
++}
++
++// Something over the whole picture that is not the scene
++void other() noexcept {
++  if (s.sceneDraws == 0 || s.inGap) {
++    return;
++  }
++  s.inGap = true;
++  ++s.gaps;
++  if (!s.ended && s.gaps >= s.endGap) {
++    end_scene();
++  }
++}
++
++void set_shift(bool on) noexcept {
++  auto vp = g_gxState.renderViewport;
++  if (on) {
++    vp.left += s.jitterX;
++    vp.top += s.jitterY;
++  } else if (!s.shifted) {
++    return;
++  }
++  s.shifted = on;
++  gfx::set_viewport(vp);
++}
++
++webgpu::TextureWithSampler scene_texture(uint32_t width, uint32_t height, wgpu::TextureFormat format,
++                                         wgpu::TextureUsage usage, const wgpu::Sampler& sampler) {
++  const wgpu::TextureDescriptor desc{
++      .label = "Scene frame buffer",
++      .usage = usage,
++      .size = {width, height, 1},
++      .format = format,
++  };
++  webgpu::TextureWithSampler t;
++  t.texture = webgpu::g_device.CreateTexture(&desc);
++  t.view = t.texture.CreateView();
++  t.size = {width, height, 1};
++  t.format = format;
++  t.sampler = sampler;
++  return t;
++}
++
++// A picture is complete: what it tells about the next
++void finish_picture() {
++  s.anyDraws = 0;
++  ++s.frame;
++  s.hadScene = s.sceneDraws >= MinSceneDraws && s.solidDraws >= MinSolidDraws;
++  s.endGap = s.lastSolidGap + 1;
++  s.sceneDraws = s.solidDraws = s.gaps = s.lastSolidGap = 0;
++  s.inGap = false;
++  find_tail();
++  // (one scene per recorded frame: what follows before the next one goes as drawn)
++  s.active = false;
++  s.scale = false;
++  std::swap(s.before, s.now);
++  s.now.clear();
++}
++} // namespace
++
++void begin_frame(const gfx::efb::State& efb) {
++  if (s.anyDraws != 0) {
++    finish_picture(); // (a picture never copied for display: the bridge leaves out those nobody sees)
++  }
++  s.active = false;
++  s.scale = false;
++  s.scaled = false;
++  s.bias = 0.f;
++  s.shifted = false;
++  s.ended = false;
++  if (!g_on) {
++    return;
++  }
++  // The scene's place in the picture: from the frame buffer's corner (the display copy's source)
++  const auto& src = g_gxState.dispCopySrc;
++  const auto [logicalWidth, logicalHeight] = logical_fb_size();
++  if (s_upscaler == nullptr || !s.hadScene || efb.layout.sampleCount != 1 || src.x != 0 || src.y != 0 ||
++      src.width <= 0 || src.height <= 0 || logicalWidth == 0 || logicalHeight == 0 ||
++      g_gxState.viewportPolicy == AURORA_VIEWPORT_NATIVE) {
++    return;
++  }
++  const float fractionX = std::min(1.f, static_cast<float>(src.width) / static_cast<float>(logicalWidth));
++  const float fractionY = std::min(1.f, static_cast<float>(src.height) / static_cast<float>(logicalHeight));
++  const auto part = [](uint32_t whole, float fraction) {
++    return std::max(1u, static_cast<uint32_t>(std::floor(static_cast<float>(whole) * fraction + 0.01f)));
++  };
++  const auto& fullSize = efb.color.size;
++  s.outputWidth = part(fullSize.width, fractionX);
++  s.outputHeight = part(fullSize.height, fractionY);
++  uint32_t w = 0, h = 0;
++  if (!s_upscaler->render_size(s.outputWidth, s.outputHeight, w, h) || w == 0 || h == 0) {
++    return;
++  }
++  s.active = true;
++  if (w < s.outputWidth || h < s.outputHeight) {
++    const auto fbWidth = static_cast<uint32_t>(std::ceil(static_cast<float>(w) / fractionX));
++    const auto fbHeight = static_cast<uint32_t>(std::ceil(static_cast<float>(h) / fractionY));
++    if (!s.color.texture || s.color.size.width != fbWidth || s.color.size.height != fbHeight ||
++        s.color.format != efb.color.format) {
++      s.color = scene_texture(fbWidth, fbHeight, efb.color.format,
++                              wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding |
++                                  wgpu::TextureUsage::CopySrc | wgpu::TextureUsage::CopyDst,
++                              efb.color.sampler);
++      s.depth = scene_texture(fbWidth, fbHeight, efb.depth.format,
++                              wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::TextureBinding,
++                              efb.depth.sampler);
++    }
++    s.fullEfb = efb;
++    s.scale = true;
++  }
++  s.renderWidth = w;
++  s.renderHeight = h;
++  const float ratio = static_cast<float>(s.outputWidth) / static_cast<float>(w);
++  const u32 phases = std::max(16u, static_cast<u32>(std::lround(8.f * ratio * ratio)));
++  s.phase = s.phase % phases + 1;
++  s.jitterX = halton(s.phase, 2) - 0.5f;
++  s.jitterY = halton(s.phase, 3) - 0.5f;
++}
++
++void recording_started() noexcept {
++  if (!g_on && !s.mapAgain) {
++    return;
++  }
++  const auto size = gfx::get_render_target_size();
++  if (size.x != s.mappedWidth || size.y != s.mappedHeight || s.mapAgain) {
++    map_again();
++  }
++  s.mapAgain = false;
++}
++
++void before_draw(bool renderToTexture) noexcept {
++  s.drawIsScene = false;
++  ++s.anyDraws;
++  if (s.scale && !gfx::is_offscreen()) {
++    s.scale = false;
++    // The picture starts here, in the scene's own frame buffer (not before: the last picture may be copied
++    // for display once more first)
++    auto efb = s.fullEfb;
++    efb.color = s.color;
++    efb.resolvedColor = s.color;
++    efb.depth = s.depth;
++    s.scaled = gfx::retarget_efb(efb);
++    if (s.scaled) {
++      s.bias = std::log2(static_cast<float>(s.renderWidth) / static_cast<float>(s.outputWidth));
++      map_again();
++    } else {
++      s.active = false;
++    }
++  }
++  if (gfx::is_offscreen()) {
++    return;
++  }
++  const bool whole = !renderToTexture && viewport_covers_frame();
++  if (whole && g_gxState.projType != GX_ORTHOGRAPHIC) {
++    if (s.active && !s.ended && s.endCount != 0 && !s.now.draws.empty() && s.now.draws.back().key == s.endKey &&
++        s.endSeen + 1 == s.endCount && !(g_gxState.depthUpdate && g_gxState.depthCompare)) {
++      end_scene();
++    }
++    s.drawIsScene = true;
++    s.inGap = false;
++    ++s.sceneDraws;
++    if (g_gxState.depthUpdate && g_gxState.depthCompare) {
++      s.lastSolidGap = s.gaps;
++      ++s.solidDraws;
++    }
++  } else if (!renderToTexture) {
++    const auto& vp = g_gxState.logicalViewport;
++    if (vp.left < static_cast<float>(g_gxState.dispCopySrc.width)) { // (not beside the picture)
++      other();
++    }
++  }
++  set_shift(s.active && !s.ended && s.drawIsScene);
++}
++
++bool scene_draw() noexcept { return s.drawIsScene; }
++
++void note_draw(const DrawNote& note, const DrawData& draw, bool merged) noexcept {
++  auto& scene = s.now;
++  if (merged && !scene.draws.empty()) {
++    auto& d = scene.draws.back();
++    d.key = xxh3_hash_s(&note.vertices, sizeof note.vertices, d.key);
++    d.note.mtxMask |= note.mtxMask;
++    d.note.points[1] = note.points[0];
++    d.note.pointMtx[1] = note.pointMtx[0];
++    d.first = draw.idxRange.offset / sizeof(u16);
++    d.indexed = draw.indexCount != 0;
++    d.count = d.indexed ? draw.indexCount : draw.vtxCount;
++    return;
++  }
++  if (!scene.draws.empty() && scene.draws.back().key == s.endKey) {
++    ++s.endSeen;
++  }
++  auto& d = scene.draws.emplace_back();
++  d.note = note;
++  // the same vertices from the same array, laid out the same way (twins share their matrices' layout too)
++  const u64 identity[4] = {note.vertices, reinterpret_cast<uintptr_t>(note.array),
++                           u64(note.vtxSize) | u64(note.posOffset) << 16 | u64(note.arrayStride) << 32 |
++                               u64(static_cast<u16>(note.mtxIdxOffset)) << 48,
++                           u64(note.posType) | u64(note.compType) << 8 | u64(note.cnt) << 16 | u64(note.frac) << 24};
++  d.key = xxh3_hash_s(identity, sizeof identity);
++  d.matrices = static_cast<u32>(scene.matrices.size());
++  if (note.mtxIdxOffset >= 0) {
++    for (u32 i = 0; i < MaxPnMtx; ++i) {
++      scene.matrices.push_back(g_gxState.pnMtx[i].pos);
++    }
++  } else {
++    scene.matrices.push_back(g_gxState.pnMtx[std::min(g_gxState.currentPnMtx, MaxPnMtx - 1)].pos);
++  }
++  if (scene.projections.empty() || std::memcmp(&scene.projections.back().m, &note.proj, sizeof note.proj) != 0 ||
++      std::memcmp(&scene.projections.back().depthRange, &note.depthRange, sizeof note.depthRange) != 0) {
++    u32 known = 0;
++    while (known < scene.projections.size() &&
++           (std::memcmp(&scene.projections[known].m, &note.proj, sizeof note.proj) != 0 ||
++            std::memcmp(&scene.projections[known].depthRange, &note.depthRange, sizeof note.depthRange) != 0)) {
++      ++known;
++    }
++    if (known == scene.projections.size()) {
++      scene.projections.push_back({note.proj, note.depthRange});
++    }
++    d.projection = known;
++  } else {
++    d.projection = static_cast<u32>(scene.projections.size()) - 1;
++  }
++  d.vtxStart = draw.immediateData.vtxStart;
++  d.arrayStart = draw.immediateData.arrayStart[0];
++  d.first = draw.idxRange.offset / sizeof(u16);
++  d.indexed = draw.indexCount != 0;
++  d.count = d.indexed ? draw.indexCount : draw.vtxCount;
++  d.solid = g_gxState.depthUpdate && g_gxState.depthCompare;
++  d.cull = g_gxState.cullMode == GX_CULL_FRONT ? 1 : g_gxState.cullMode == GX_CULL_BACK ? 2 : 0;
++}
++
++void before_tex_copy() noexcept {
++  const auto& src = g_gxState.texCopySrc;
++  if (!gfx::is_offscreen() && covers_frame(static_cast<float>(src.x), static_cast<float>(src.y),
++                                           static_cast<float>(src.width), static_cast<float>(src.height))) {
++    other();
++  }
++}
++
++void before_disp_copy() noexcept {
++  if (!s.ended && (s.sceneDraws != 0 || s.scaled)) {
++    end_scene();
++  }
++  set_shift(false);
++  if (s.anyDraws != 0) { // (else the same picture once more)
++    finish_picture();
++  }
++}
++
++float lod_bias() noexcept { return g_on && s.drawIsScene && !s.ended ? s.bias : 0.f; }
++
++void shutdown() { s = {}; }
++
++} // namespace aurora::gx::temporal
++
++namespace aurora::gfx {
++void set_temporal_upscaler(TemporalUpscaler* upscaler) noexcept {
++  auto& s = gx::temporal::s;
++  gx::temporal::s_upscaler = upscaler;
++  gx::temporal::g_on = upscaler != nullptr;
++  s.now.clear();
++  s.before.clear();
++  s.hadScene = false;
++  s.sceneDraws = s.solidDraws = s.gaps = s.lastSolidGap = 0;
++  s.inGap = false;
++  s.endKey = 0;
++  s.endCount = s.endSeen = 0;
++  s.mapAgain = true;
++  if (upscaler == nullptr) {
++    s.color = {};
++    s.depth = {};
++    s.fullEfb = {};
++  }
++}
++
++TemporalStats temporal_stats() noexcept { return gx::temporal::s_stats; }
++} // namespace aurora::gfx
+diff --git a/lib/gx/temporal.hpp b/lib/gx/temporal.hpp
+new file mode 100644
+index 0000000..35d8240
+--- /dev/null
++++ b/lib/gx/temporal.hpp
+@@ -0,0 +1,46 @@
++#pragma once
++
++#include "gx.hpp"
++#include "pipeline.hpp"
++#include "../gfx/efb.hpp"
++
++#include <aurora/temporal.hpp>
++
++#include <array>
++
++// The 3D scene of a frame for the host's temporal upscaling (aurora/temporal.hpp): which draws are part
++// of it and where it ends, its subpixel offset, its size, and how every draw moved since the frame
++// before. All on the recording thread.
++namespace aurora::gx::temporal {
++
++extern bool g_on; // an upscaler is set (everything here is free without one)
++
++// What note_draw needs of a draw that the command processor knows (draw_prim)
++struct DrawNote {
++  u64 vertices = 0; // hash of its vertex data
++  const void* array = nullptr;
++  u32 vtxSize = 0;
++  u32 posOffset = 0, arrayStride = 0;
++  u8 posType = 0, compType = 0, cnt = 0, frac = 0;
++  bool arrayLe = false;
++  bool valid = false;    // the position could be read
++  bool triangles = false;
++  int mtxIdxOffset = -1; // per-vertex matrices: the index's place in the vertex
++  u32 mtxMask = 0;       // the matrices its vertices use
++  std::array<Vec4<float>, 2> points{}; // two of its vertices (model space)
++  std::array<u32, 2> pointMtx{};
++  Mat4x4<float> proj;    // as the vertex shader gets it
++  Vec4<float> depthRange;
++};
++
++void begin_frame(const gfx::efb::State& efb); // before recording starts
++void recording_started() noexcept;
++void before_draw(bool renderToTexture) noexcept; // may end the scene; the viewport with or without the offset
++bool scene_draw() noexcept;                      // the draw before_draw announced is part of the scene
++void note_draw(const DrawNote& note, const DrawData& draw, bool merged) noexcept;
++void before_tex_copy() noexcept;
++void before_disp_copy() noexcept;
++float lod_bias() noexcept; // textures of a scene drawn smaller than it is shown
++void shutdown();
++
++} // namespace aurora::gx::temporal
+diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
+index 9931b53..080a19c 100644
+--- a/lib/webgpu/gpu.cpp
++++ b/lib/webgpu/gpu.cpp
+@@ -913,6 +913,13 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+         }
+         requiredFeatures.push_back(feature);
+       }
++#ifdef _WIN32
++      // Textures shared with Direct3D 12 code of the host on the same device (aurora/temporal.hpp)
++      if (feature == wgpu::FeatureName::SharedTextureMemoryD3D12Resource ||
++          feature == wgpu::FeatureName::SharedFenceDXGISharedHandle) {
++        requiredFeatures.push_back(feature);
++      }
++#endif
+ #ifdef TRACY_ENABLE
+       if (feature == wgpu::FeatureName::TimestampQuery) {
+         requiredFeatures.push_back(feature);

@@ -70,7 +70,8 @@ Twin Snakes Recomp - Metal Gear Solid: The Twin Snakes, recompiled for PC
 
 Requirements
   64-bit Windows 10 or 11, a CPU with AVX2 (Intel Haswell / AMD Zen or newer), a graphics card
-  with Direct3D 12 or Vulkan.
+  with Direct3D 12 or Vulkan. NVIDIA DLSS (the menu's DISPLAY page) needs a GeForce RTX card; its
+  nvngx_dlss.dll comes with this program under NVIDIA's license (THIRD_PARTY_NOTICES.txt).
 
 Your own disc images
   Twin Snakes Recomp needs your Twin Snakes discs (USA, GGSEA4, revision 0, discs 1 and 2) as

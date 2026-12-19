@@ -38,6 +38,7 @@
 
 #include "hw/gx_fifo.h"  // (padState)
 #include "hw/musyx_dsp.h"
+#include "gfx/dlss.h"
 #include "runtime.h"
 #include "sysinfo.h"
 
@@ -713,6 +714,7 @@ void perfLog(const PerfWindow& w, u64 now, const char* note) {
          double(g_auroraWaitTb - w.auroraWaitAtStart) * 1000.0 / double(kTbClock) / frames, displayMs,
          presentModeName(aurora_get_present_mode()), levelByte(), audio::perfText().c_str());
     sysinfo::logMemory();
+    if (const std::string text = gfx::dlss::perfText(); !text.empty()) logf("dlss", "%s", text.c_str());
 }
 
 void profilerStart() {
