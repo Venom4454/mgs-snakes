@@ -338,6 +338,10 @@ u32 statusRecord() {
     const u32 ammo = ammoPtr ? rd32(ammoPtr) : 0;
     return isMem1(ammo) && ammo >= 0x80000000u + recOff(kAmmoInRecord) ? ammo - recOff(kAmmoInRecord) : 0;
 }
+u32 statusField(u32 usaOffset) {
+    const u32 rec = statusRecord();
+    return rec ? rec + recOff(usaOffset) : 0;
+}
 
 // The game's own play time (issue #64): the status record's counter, 60 a second - the European
 // release counts 50 (its save screen divides by that, then by 60 and 3600; USA and Japan by 60).

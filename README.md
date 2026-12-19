@@ -89,8 +89,9 @@ the quick ones: resume, the save state slot, save and load.
 - **Play as another character.** GAME > "Play as" puts Snake's moves on another character's body:
   Meryl, Otacon, Liquid Snake, Revolver Ocelot, Sniper Wolf (also in her parka), Psycho Mantis,
   Vulcan Raven, the Ninja, Kenneth Baker, the DARPA Chief, or a Genome Soldier (arctic gear,
-  parka, heavy armor or hazmat suit). The bodies are the game's own, read from your disc, and the
-  change applies at the next area or loaded save. Cutscenes keep Snake.
+  parka, heavy armor or hazmat suit). The bodies are the game's own, read from your disc, with
+  their own hair, coats and belt gear in place of Snake's bandana and pouches. The change applies
+  at the next area or loaded save. Cutscenes keep Snake.
 - **Psycho Mantis.** Move the controller to port 2, 3 or 4 from the menu, and choose which games
   he finds on your memory card and how many saves he counts. The menu also has Meryl's codec
   frequency, for anyone without the case's back.

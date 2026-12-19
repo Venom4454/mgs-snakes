@@ -11,7 +11,7 @@
 80005240 __start                 # USA 80005240: code 80005240+0 -> 80005240+0 (unique, same)
 800064A0 GameBoot                # USA 800064A0: code 800064A0+0 -> 800064A0+0 (unique, same)
 800070E4 BootStartGame           # USA 800070E4: code 800070E4+0 -> 800070E4+0 (unique, same)
-801E7DD8 GameLanguage            # USA 801E8018: data exact (93 of 93 votes)
+801E7DD8 GameLanguage            # USA 801E8018: data exact (95 of 95 votes)
 # SDK OS (2003 SDK, 0x2301: OS and DVD "Jul 23 2003", most others "Apr 17 2003")
 8001D8F8 OSSetCurrentContext     # USA 8001E2AC: code 8001E2AC+0 -> 8001D8F8+0 (unique, same)
 8001D954 OSGetCurrentContext     # USA 8001E308: code 8001E308+0 -> 8001D954+0 (call, same)
@@ -27,7 +27,7 @@
 8001B63C PPCHalt                 # USA 8001BFF0: code 8001BFF0+0 -> 8001B63C+0 (unique, same)
 8001DF44 OSReport                # USA 8001E8F8: code 8001E8F8+0 -> 8001DF44+0 (unique, same)
 8001DFC4 OSPanic                 # USA 8001E978: code 8001E978+0 -> 8001DFC4+0 (unique, same)
-8001C11C OSDefaultExceptionHandler # USA 8001CAD0: code 8001CAD0+0 -> 8001C11C+0 (unique, same)
+8001C11C OSDefaultExceptionHandler # USA 8001CAD0: code 8001CACC+4 -> 8001C118+4 (unique, same)
 80026FE8 DVDReadAsyncPrio        # USA 8002799C: code 8002799C+0 -> 80026FE8+0 (unique, same)
 8002913C DVDChangeDiskAsync      # USA 80029AF0: code 80029AF0+0 -> 8002913C+0 (unique, same)
 80020EC0 RealMode                # USA 80021874: code 80021874+0 -> 80020EC0+0 (unique, same)
@@ -45,8 +45,8 @@
 80048E38 VMSetSdr1               # USA 800497EC: code 800497EC+0 -> 80048E38+0 (unique, same)
 80048E80 VMInstallVectors        # USA 80049834: code 80049834+0 -> 80048E80+0 (unique, same)
 80048FFC VMDsiVector             # USA 800499B0: code 800499B0+0 -> 80048FFC+0 (unique, same)
-800491A4 VMIsiVector             # USA 80049B58: code 80049B58+0 -> 800491A4+0 (unique, same)
-80049140 VMDsiHandler            # USA 80049AF4: code 80049AA4+50 -> 800490F0+50 (unique, same)
+800491A4 VMIsiVector             # manual: USA 80049B58 (+0 -> 800491A4+0, unique, same; not in the recompiler's function list any more)
+80049140 VMDsiHandler            # USA 80049AF4: code 800499B0+144 -> 80048FFC+144 (unique, same)
 # The SDK's AX library (audio): its DSP ucode is run by src/runtime/hw/ax_dsp.cpp
 8003167C AXInit                  # USA 80032030: code 80032030+0 -> 8003167C+0 (unique, same)
 80032A80 AXOutInit               # USA 80033434: code 80033434+0 -> 80032A80+0 (unique, same)
@@ -63,7 +63,7 @@
 80023328 SelectThread            # USA 80023CDC: code 80023CDC+0 -> 80023328+0 (unique, same)
 80023474 OSIdleLoop              # USA 80023E28: code 80023CDC+14C -> 80023328+14C (unique, same)
 # Game state (the module's bss, 0x8054A180+; data in the module's virtual memory)
-7F47D798 StageSlotTable          # USA 7F493638: data exact (3515 of 3519 votes)
+7F47D798 StageSlotTable          # USA 7F493638: data exact (3754 of 3758 votes)
 80566590 StageSlotA              # USA 805A18F8: data near 805A16F8+200 (10 of 10 votes)
 805680F8 StageSlotB              # USA 805A345C: StageSlotA + 0x1B68 (the record is 4 bytes longer here; its name seen at +0x30 at the title) # manual
 # The game's status record (the one StageSlotTable's first pointer names: the LIFE bar and O2 gauge
@@ -72,7 +72,7 @@
 80556C64 WeaponAmmoMaxPtr        # USA 80556C94: data exact (15 of 15 votes)
 80556C68 ItemCountPtr            # USA 80556C98: data exact (31 of 31 votes)
 80556C6C ItemCountMaxPtr         # USA 80556C9C: data exact (16 of 16 votes)
-805577DC SnakeActorPtr           # USA 8055780C: data exact (586 of 586 votes)
+805577DC SnakeActorPtr           # USA 8055780C: data exact (735 of 735 votes)
 805B08F6 MagazineSize            # USA 80580936: data near 80580934+2 (8 of 8 votes)
 805B08FA MagazineRounds          # USA 8058093A: data near 80580938+2 (47 of 47 votes)
 # Cameras (the module): every 3D view's projection comes from MakeProjection, at exactly 4:3
@@ -94,9 +94,9 @@
 # object 80581140), called every frame.
 7F3FB31C OverlayDraw             # USA 7F2E43A4: code 7F2E43A4+0 -> 7F3FB31C+0 (unique, same)
 # First-person view (Z held, and the crawl view): found by memory diffs in the holding cells
-805576FC FirstPersonFlag         # USA 8055772C: data exact (110 of 110 votes)
-8055771C FirstPersonPitch        # USA 8055774C: data exact (91 of 91 votes)
-80556C88 HudWindowFlags          # USA 80556CB8: data exact (36 of 36 votes)
+805576FC FirstPersonFlag         # USA 8055772C: data exact (112 of 112 votes)
+8055771C FirstPersonPitch        # USA 8055774C: data exact (96 of 96 votes)
+80556C88 HudWindowFlags          # USA 80556CB8: data exact (38 of 38 votes)
 # Psycho Mantis reads the memory card (his actor, 0x710 bytes: the scan's results at +0x6F8 - [0] a
 # card, [1] this game's saves, [2] their files, [3..6] Melee / Sunshine / Wind Waker / Eternal Darkness
 # files; the scan 7F31C3B4 -> 7F31C158 probe + mount, 7F31C0A8 this game's files, 7F31BFB4 the four
@@ -123,4 +123,23 @@
 # fields). Callers: the stage loader 7F0FD158, and 7F197564 / 7F19760C, which count on a call taking all of its input
 7F0F83DC ZInflateFast            # USA 7F2F1B98: code 7F2F1B98+0 -> 7F0F83DC+0 (unique, same)
 7F0F6A9C ZAdler32                # USA 7F2F0258: code 7F2F0258+0 -> 7F0F6A9C+0 (unique, same)
+# The resource cache (GV-style, as in the MGS2 engine): files are known by id = (kind letter - 'a') << 24 | a 24-bit
+# hash of the name (7F3CA75C: h = rotl24(h, 5) + c); 512 (id, data) slots at 805B8F24, the loader of each kind at
+# 805B9F24 ('k' models 7F3BE6B4, 't' texture archives 7F3B6300, 'm' motions 7F10F448). GetCache 7F3C8480 (id)
 7F0FC334 LoadFile                # USA 7F3C85C4: code 7F3C85C4+0 -> 7F0FC334+0 (unique, same)
+# Hair, coat tails and the like: actors of their own (made with 7F3C7E50, children of the body's actor), a model whose strands a
+# table of the module moves (kind, r5) against a coarse model of the body. Every person with long hair has a call of HairNew
+# (Sniper Wolf 7F057EB4, Meryl 7F07B8A4, Liquid 7F0DB5E8, Ocelot 7F03F53C; the cutscenes' 7F1A6470 .. 7F1B8FB8).
+7F196E20 HairNew                 # USA 7F2FDA38: code 7F2FDA38+0 -> 7F196E20+0 (unique, same)
+7F0FBCD8 ActorLink               # USA 7F3C7F68: code 7F3C7F68+0 -> 7F0FBCD8+0 (unique, same)
+7F0FBF80 ActorEnd                # USA 7F3C8210: code 7F3C8210+0 -> 7F0FBF80+0 (unique, same)
+7F3EAA7C SnakeGear               # USA 7F2B9BD4: code 7F2B9BD4+0 -> 7F3EAA7C+0 (unique, same)
+7F19C088 StripScript             # USA 7F302CA0: code 7F302CA0+0 -> 7F19C088+0 (unique, same)
+7F3738F0 BandanaItem             # USA 7F242C3C: code 7F242C3C+0 -> 7F3738F0+0 (order-diff, aligned 0.98)
+# Belt gear: small models fixed to a body's bones (7F2F8060: body r3, lists r6 x r7 and r8 x r9). One function a character
+7F0510B4 WolfGear                # USA 7F0586AC: code 7F0586AC+0 -> 7F0510B4+0 (unique, same)
+7F051144 WolfParkaGear           # USA 7F05873C: code 7F05873C+0 -> 7F051144+0 (unique, same)
+7F075714 MerylGear               # USA 7F07CCC4: code 7F07CCC4+0 -> 7F075714+0 (unique, same)
+7F1D58F8 ArcticGear              # USA 7F1310CC: code 7F1310CC+0 -> 7F1D58F8+0 (unique, same)
+7F1D5894 ArmorGear               # USA 7F131068: code 7F131068+0 -> 7F1D5894+0 (call, same)
+7F1D5768 HazmatGear              # USA 7F130F3C: code 7F130F3C+0 -> 7F1D5768+0 (call, same)

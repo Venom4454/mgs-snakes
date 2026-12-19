@@ -96,3 +96,7 @@ hle     ZAdler32
 
 # Play as another character: Snake's body model is another character's, from the disc (src/runtime/character_swap.cpp)
 hle     LoadFile
+# and his hair, coat tails and gear in place of Snake's bandana and gear
+hle     SnakeGear
+hle     StripScript
+hle     BandanaItem
