@@ -220,9 +220,15 @@ void watchHost(u32 phys, u32 len, const char* who) {
          p ? u32(p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]) : 0, describeAddr(curCtx().curFn).c_str());
 }
 
+#ifdef R2_FIBER_THREADS
+bool threadSwitchEntry(Ctx& c, u32 addr);  // (threads.cpp)
+#endif
 bool fnEntry(Ctx& c, u32 addr, u32 index) {
     const u8 f = g_fnFlags[index];
     if (f & kFnTraced) traceEnter(c, addr);
+#ifdef R2_FIBER_THREADS
+    if ((f & kFnSwitches) && threadSwitchEntry(c, addr)) return true;
+#endif
     if (f & kFnChanged) return codepatch::runChanged(c, addr, index);
     return false;
 }

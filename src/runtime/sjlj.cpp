@@ -147,11 +147,7 @@ extern "C" __attribute__((naked)) void rt_longjmp(rt::JmpBuf*, int) {
 // there), f14-f31 at 176-312, v20-v31 at 320-496. rt_longjmp continues at the saved LR. Plain
 // register numbers: the assembler is not given -mregnames for the C++ files.
 asm(R"(
-    .text
-    .align 2
-    .globl rt_setjmp
-    .type rt_setjmp, @function
-rt_setjmp:
+    .macro RT_SAVE_REGS
     std 1, 0(3)
     mflr 0
     std 0, 8(3)
@@ -217,15 +213,66 @@ rt_setjmp:
     stvx 30, 0, 4
     addi 4, 4, 16
     stvx 31, 0, 4
+    .endm
+
+    .text
+    .align 2
+    .globl rt_setjmp
+    .type rt_setjmp, @function
+rt_setjmp:
+    RT_SAVE_REGS
     li 3, 0
     blr
     .size rt_setjmp, . - rt_setjmp
 
-    # rt_longjmp reaches the restore two calls deeper. Xenia (the Xbox 360 emulator) takes a jump to a
-    # return site as a longjmp, and unwinds its own record of the call stack, only when the stack
-    # pointer passes more than one recorded call; a longjmp from a function called by the setjmp's
-    # caller passes one, and was taken as a call: the record grew with every such jump until Xenia
-    # stopped the thread ("Overflowed stackpoints", ~35 s into Twin Snakes).
+    # int rt_calljmp(JmpBuf* r3, void (*fn)(void*) r4, void* arg r5): fn(arg), with the place to come back
+    # to in the buffer. Returns 0 when fn returned, or the value of an rt_longjmp to the buffer from inside fn.
+    #
+    # Xenia (the Xbox 360 emulator) keeps a record of every open call (stack pointer, return address) to
+    # unwind its own stack with, and takes a jump to a return site as a longjmp only when the stack pointer
+    # passes more than one open call: so rt_longjmp reaches the restore two calls deeper. It finds the
+    # right place only if a call made from that same site is still open: the one below is, rt_setjmp's has
+    # returned. And it takes the frame's size from any function whose range, as it sees it, has the site
+    # in it; a function's range reaches as far as its furthest tail call. So there is one such site, here,
+    # in a section the linker script puts before all other code. A jump Xenia gets wrong makes every
+    # function above return through a new call: its record grew with each thread switch until it stopped
+    # the thread ("Overflowed stackpoints", ~35 s into Twin Snakes).
+    .section .text.rt_calljmp,"ax"
+    .align 2
+    .long 0
+    .globl rt_calljmp
+    .type rt_calljmp, @function
+rt_calljmp:
+    mflr 0
+    stwu 1, -16(1)
+    stw 0, 20(1)
+    bl rt_calljmp_open
+    lwz 0, 20(1)
+    addi 1, 1, 16
+    mtlr 0
+    blr
+    .size rt_calljmp, . - rt_calljmp
+
+    .type rt_calljmp_open, @function
+rt_calljmp_open:
+    mr 6, 4
+    RT_SAVE_REGS
+    mflr 0
+    stwu 1, -16(1)
+    stw 0, 20(1)
+    mtctr 6
+    mr 3, 5
+    bctrl
+    lwz 0, 20(1)
+    addi 1, 1, 16
+    mtlr 0
+    li 3, 0
+    blr
+    .size rt_calljmp_open, . - rt_calljmp_open
+    .long 0
+
+    .text
+    .align 2
     .globl rt_longjmp
     .type rt_longjmp, @function
 rt_longjmp:
